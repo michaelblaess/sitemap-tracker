@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-import httpx
+from ..models.http_client import MAX_SEITE_BYTES, erstelle_client, hole
 
 
 @dataclass
@@ -89,22 +89,11 @@ async def probe_proxy(
         return None
     start_reg = _registrable(start_host)
 
-    jar = httpx.Cookies()
-    for c in cookies or []:
-        jar.set(c["name"], c["value"])
-
-    headers = {"User-Agent": user_agent} if user_agent else {}
-
     try:
-        async with httpx.AsyncClient(
-            timeout=float(timeout),
-            follow_redirects=True,
-            verify=False,
-            cookies=jar,
-            headers=headers,
-            proxy=proxy.strip() or None,
+        async with erstelle_client(
+            start_url, cookies=cookies, timeout=float(timeout), user_agent=user_agent, proxy=proxy
         ) as client:
-            response = await client.get(start_url)
+            response = (await hole(client, start_url, MAX_SEITE_BYTES)).response
     except Exception:
         # Netzwerkfehler -> kein Proxy-Urteil; der eigentliche Crawl meldet ihn.
         return None

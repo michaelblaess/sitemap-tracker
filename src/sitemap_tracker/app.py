@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import re
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from rich.markup import escape as escape_markup
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -39,6 +39,8 @@ from .models.history import History, HistoryEntry
 from .models.settings import CRASH_LOG_NAME, SETTINGS_FILE, Settings, parse_cookies
 from .models.sitemap_reader import discover_sitemap, load_sitemap_from_file, load_sitemap_urls
 from .models.sitemap_writer import SitemapWriter
+from .models.text_safety import Markup, als_markup, ohne_steuerzeichen, tm
+from .models.url_utils import ist_web_url
 from .services.crawler import Crawler
 from .services.preview_service import PreviewService
 from .services.proxy_detect import probe_proxy
@@ -53,6 +55,10 @@ if TYPE_CHECKING:
     # Nur fuer die Annotation - der Screen wird erst in action_check_files
     # importiert, damit der Start nicht unnoetig Module zieht.
     from .screens.file_check import FileCheckScreen
+
+# Rohe URL in einer Log-Zeile. Endet vor "[" und Backslash, sonst geriete die
+# Maskierung des folgenden Texts in den Link und das Tag dahinter wuerde aktiv.
+_URL_IM_LOG = re.compile(r"(?<![=\]\"])(https?://[^\s\[\]<>\"'\\]+)")
 
 # Log-Hoehe: min/max/default (Zeilen)
 LOG_HEIGHT_DEFAULT = 15
@@ -328,10 +334,10 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         mode = t("mode.playwright") if self.render_js else t("mode.httpx")
         robots_info = t("log.robots_on") if self.respect_robots else t("log.robots_off")
-        self._write_log(t("log.version", version=__version__))
+        self._write_log(tm("log.version", version=__version__))
         self._log_theme()
         self._write_log(
-            t(
+            tm(
                 "log.config",
                 mode=mode,
                 concurrency=self.concurrency,
@@ -343,9 +349,9 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         # Last-Hinweis frueh ins Protokoll: ohne Limit haengt die Rate allein
         # davon ab, wie schnell das Ziel antwortet.
         if self.rate_per_minute > 0:
-            self._write_log(t("log.rate_on", count=self.rate_per_minute))
+            self._write_log(tm("log.rate_on", count=self.rate_per_minute))
         else:
-            self._write_log(t("log.rate_off", count=self.concurrency))
+            self._write_log(tm("log.rate_off", count=self.concurrency))
 
         if self.sitemap_file:
             import os
@@ -447,7 +453,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         # Lokale Sitemap-Datei: URLs laden und start_url daraus ermitteln
         if self.sitemap_file and not self.start_url:
-            self._write_log(t("log.load_sitemap_file", path=self.sitemap_file))
+            self._write_log(tm("log.load_sitemap_file", path=self.sitemap_file))
             base_url, file_urls = load_sitemap_from_file(
                 self.sitemap_file,
                 log=lambda msg: self._write_log(msg),
@@ -487,8 +493,8 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         self.query_one("#log-splitter", HorizontalSplitter).remove_class("hidden")
 
         mode = t("mode.playwright") if self.render_js else t("mode.httpx_short")
-        self._write_log(t("log.start_crawl", url=self.start_url))
-        self._write_log(t("log.crawl_config", mode=mode, max_depth=self.max_depth, concurrency=self.concurrency))
+        self._write_log(tm("log.start_crawl", url=self.start_url))
+        self._write_log(tm("log.crawl_config", mode=mode, max_depth=self.max_depth, concurrency=self.concurrency))
 
         # Vorab-Pruefung: faengt ein Proxy/Auth-Gateway/SSO die Anfragen ab?
         # Landet die Start-URL nach Redirects auf einer FREMDEN Registrable-
@@ -502,7 +508,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             proxy=self.proxy_url,
         )
         if proxy is not None:
-            self._write_log(t("log.proxy_detected", host=proxy.host))
+            self._write_log(tm("log.proxy_detected", host=proxy.host))
             self.sub_title = t("subtitle.proxy_detected")
             self._crawl_running = False
             from .screens.proxy_warning import ProxyWarningScreen
@@ -520,7 +526,6 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 render=self.render_js,
                 respect_robots=self.respect_robots,
                 user_agent=self.user_agent,
-                cookies=self.cookies,
             )
         )
 
@@ -556,12 +561,12 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         # Offizielle Sitemap autodiscovern (vor dem Crawl)
         self._official_sitemap_urls.clear()
-        self._write_log(t("log.searching_sitemap"))
+        self._write_log(tm("log.searching_sitemap"))
         try:
             from .models.robots import RobotsChecker
 
             robots = RobotsChecker()
-            await robots.load(self.start_url, cookies=self.cookies)
+            await robots.load(self.start_url, cookies=self.cookies, proxy=self.proxy_url)
             robots_sitemaps = robots.sitemaps if robots.is_loaded else []
 
             sitemap_url = await discover_sitemap(
@@ -569,16 +574,19 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 robots_sitemaps=robots_sitemaps,
                 cookies=self.cookies,
                 log=on_log,
+                proxy=self.proxy_url,
             )
             if sitemap_url:
                 self._official_sitemap_urls = await load_sitemap_urls(
                     sitemap_url,
                     cookies=self.cookies,
                     log=on_log,
+                    start_url=self.start_url,
+                    proxy=self.proxy_url,
                 )
-                self._write_log(t("log.official_sitemap_loaded", count=len(self._official_sitemap_urls)))
+                self._write_log(tm("log.official_sitemap_loaded", count=len(self._official_sitemap_urls)))
         except Exception as e:
-            self._write_log(t("log.sitemap_autodiscovery_failed", error=e))
+            self._write_log(tm("log.sitemap_autodiscovery_failed", error=e))
 
         url_table.set_sitemap_urls(self._official_sitemap_urls)
 
@@ -587,13 +595,13 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         if self._official_sitemap_urls:
             added = self._crawler.add_seed_urls(self._official_sitemap_urls)
             if added:
-                self._write_log(t("log.seed_urls_sitemap", count=added))
+                self._write_log(tm("log.seed_urls_sitemap", count=added))
 
         # URLs aus lokaler Datei als Seed-URLs einspeisen
         if hasattr(self, "_file_seed_urls") and self._file_seed_urls:
             added = self._crawler.add_seed_urls(self._file_seed_urls)
             if added:
-                self._write_log(t("log.seed_urls_file", count=added))
+                self._write_log(tm("log.seed_urls_file", count=added))
             self._file_seed_urls = set()  # Nach Verwendung leeren
 
         self.sub_title = t("subtitle.crawling", url=self.start_url)
@@ -604,7 +612,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 log=on_log,
             )
         except Exception as e:
-            self._write_log(t("log.crawl_error", error=e))
+            self._write_log(tm("log.crawl_error", error=e))
             self.notify(t("notify.crawl_error", error=e), severity="error")
         finally:
             self._crawl_running = False
@@ -615,7 +623,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         # samt "Crawl abgeschlossen", History-Statistik und Zusammenfassung, denn
         # self._crawler wird erst ganz am Ende auf None gesetzt.
         if crawler.cancelled or not self._crawler:
-            self._write_log(t("log.crawl_cancelled"))
+            self._write_log(tm("log.crawl_cancelled"))
             self.sub_title = t("subtitle.cancelled")
             self._crawler = None
             return
@@ -642,9 +650,9 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         )
 
         http_200 = [r for r in self._results if r.http_status_code == 200]
-        self._write_log(t("log.crawl_complete", duration=stats.duration_display))
+        self._write_log(tm("log.crawl_complete", duration=stats.duration_display))
         self._write_log(
-            t(
+            tm(
                 "log.crawl_stats",
                 crawled=stats.total_crawled,
                 s2xx=stats.total_2xx,
@@ -656,7 +664,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         )
 
         if stats.urls_per_second > 0:
-            self._write_log(t("log.crawl_speed", speed=stats.urls_per_second))
+            self._write_log(tm("log.crawl_speed", speed=stats.urls_per_second))
 
         self.sub_title = t("subtitle.crawled", count=stats.total_crawled)
 
@@ -725,8 +733,8 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         """
         if not self.all_pages_redirected(stats):
             return
-        self._write_log(t("log.all_redirected", count=stats.total_3xx))
-        self._write_log(t("log.all_redirected_hint"))
+        self._write_log(tm("log.all_redirected", count=stats.total_3xx))
+        self._write_log(tm("log.all_redirected_hint"))
         self.notify(t("notify.all_redirected", count=stats.total_3xx), severity="error", timeout=15)
 
     def _refresh_summary_binding(self) -> None:
@@ -762,7 +770,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             return
 
         self._crawler.cancel()
-        self._write_log(t("log.cancel_crawl"))
+        self._write_log(tm("log.cancel_crawl"))
         self.notify(t("notify.crawl_cancelling"))
         # Sichtbare Rueckmeldung, solange der Lauf ausleuft - der Toast ist nach
         # ein paar Sekunden weg, die Kopfzeile bleibt.
@@ -781,7 +789,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         errors = [r for r in self._results if r.is_error]
         if not errors:
-            self._write_log(t("log.no_errors_report"))
+            self._write_log(tm("log.no_errors_report"))
             self.notify(t("notify.no_errors"), severity="information")
             return
 
@@ -818,7 +826,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         )
 
         Reporter.save_error_report(self._results, stats, self.start_url, filename)
-        self._write_log(t("log.error_report_written", filename=self.link_markup(filename, filename), count=len(errors)))
+        self._write_log(tm("log.error_report_written", filename=self.file_link_markup(filename), count=len(errors)))
         self.notify(t("notify.error_report", filename=filename, count=len(errors)))
 
     def action_check_files(self) -> None:
@@ -844,8 +852,8 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             rate_per_minute=self._settings.rate_per_minute if self._settings.rate_limit_enabled else 0,
             user_agent=self._settings.user_agent,
             proxy=self._settings.proxy_url,
-            cookies=self._settings.cookies,
-            basis_host=urlparse(self.start_url).netloc,
+            cookies=self.cookies,
+            start_url=self.start_url,
         )
         self.push_screen(FileCheckScreen(self._document_links, checker))
 
@@ -860,10 +868,10 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         # Dateien auf einer fremden Umgebung sind auch dann ein Befund, wenn
         # sie erreichbar sind - der Link zeigt aus PROD in die Testumgebung.
         if summary.fremde_umgebung:
-            self._write_log(t("log.filecheck_foreign", count=len(summary.fremde_umgebung)))
+            self._write_log(tm("log.filecheck_foreign", count=len(summary.fremde_umgebung)))
             for ergebnis in summary.fremde_umgebung:
                 self._write_log(
-                    t(
+                    tm(
                         "log.filecheck_failed_item",
                         status=urlparse(ergebnis.url).netloc,
                         link=self.link_markup(ergebnis.url, ergebnis.url),
@@ -872,10 +880,10 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 )
         fehler = summary.failed
         if not fehler:
-            self._write_log(t("log.filecheck_all_ok", total=summary.total))
+            self._write_log(tm("log.filecheck_all_ok", total=summary.total))
             return
         self._write_log(
-            t(
+            tm(
                 "log.filecheck_done",
                 total=summary.total,
                 ok=summary.ok_count,
@@ -884,7 +892,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         )
         for ergebnis in fehler:
             self._write_log(
-                t(
+                tm(
                     "log.filecheck_failed_item",
                     status=ergebnis.error_message or ergebnis.status_code,
                     link=self.link_markup(ergebnis.url, ergebnis.url),
@@ -950,24 +958,24 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 1 for r in self._results if r.status in (PageStatus.REDIRECT, PageStatus.REDIRECT_EXTERNAL)
             )
             if redirected and not any(r.http_status_code == 200 for r in self._results):
-                self._write_log(t("log.all_redirected", count=redirected))
-                self._write_log(t("log.all_redirected_hint"))
+                self._write_log(tm("log.all_redirected", count=redirected))
+                self._write_log(tm("log.all_redirected_hint"))
                 self.notify(
                     t("notify.no_pages_all_redirected", count=redirected),
                     severity="error",
                     timeout=15,
                 )
                 return
-            self._write_log(t("log.no_pages_sitemap"))
+            self._write_log(tm("log.no_pages_sitemap"))
             self.notify(t("notify.no_pages_for_sitemap"), severity="warning")
             return
 
         for path in written:
-            self._write_log(t("log.sitemap_written", path=self.link_markup(path, path)))
+            self._write_log(tm("log.sitemap_written", path=self.file_link_markup(path)))
 
         # Aufgeloeste Redirect-Ziele (Alias-Faelle) einzeln ins Log
         for target in writer.resolved_targets:
-            self._write_log(t("log.sitemap_redirect_target", url=self.link_markup(target, target)))
+            self._write_log(tm("log.sitemap_redirect_target", url=self.link_markup(target, target)))
 
         http_200 = [r for r in self._results if r.http_status_code == 200]
         total = len(http_200) + len(writer.resolved_targets)
@@ -1067,8 +1075,8 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             header = self.query_one("#summary", CrawlHeader)
             header.update_config(self.render_js, self.respect_robots, self.concurrency, self.timeout, self.max_depth)
 
-        self._write_log(t("log.robots_respected") if self.respect_robots else t("log.robots_ignored"))
-        self._write_log(t("log.playwright_on") if self.render_js else t("log.playwright_off"))
+        self._write_log(tm("log.robots_respected") if self.respect_robots else t("log.robots_ignored"))
+        self._write_log(tm("log.playwright_on") if self.render_js else t("log.playwright_off"))
 
     def action_toggle_errors(self) -> None:
         """Schaltet den Error-Filter in der Tabelle um."""
@@ -1092,10 +1100,10 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         self.refresh_bindings()
 
         if active:
-            self._write_log(t("log.filter_errors"))
+            self._write_log(tm("log.filter_errors"))
             self.notify(t("notify.filter_errors"))
         else:
-            self._write_log(t("log.filter_all"))
+            self._write_log(tm("log.filter_all"))
             self.notify(t("notify.filter_all"))
 
     def action_show_history(self) -> None:
@@ -1137,7 +1145,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         header.set_url(self.link_markup(self.start_url, self.start_url))
 
         self._write_log(
-            t(
+            tm(
                 "log.history_loaded",
                 url=self.link_markup(self.start_url, self.start_url),
                 mode=mode,
@@ -1269,6 +1277,39 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         """Nach dem Log-Splitter-Drag faengt der Log (1fr) den Restplatz auf."""
         self.query_one("#crawl-log", LogPanel).styles.height = "1fr"
 
+    # --- Fremdtext in der Oberflaeche ---------------------------------------
+
+    def link_markup(self, text: str, target: str) -> str:
+        """Klickbarer Link auf eine Webadresse.
+
+        Ziele stammen aus gecrawlten Seiten. Alles ausser http(s) wuerde das
+        Betriebssystem mit einem beliebigen Programm oeffnen und bleibt Text.
+
+        Args:
+            text:
+                Sichtbarer Linktext, wird maskiert.
+            target:
+                Die Zieladresse.
+
+        Returns:
+            Das Markup fuer den Link oder den blossen Text.
+        """
+        sicher = als_markup(text)
+        return Markup(super().link_markup(sicher, target)) if ist_web_url(target) else sicher
+
+    def file_link_markup(self, path: str) -> str:
+        """Klickbarer Link auf eine Datei, die diese Anwendung selbst geschrieben hat."""
+        return Markup(super().link_markup(als_markup(path), path))
+
+    def linkify_urls(self, message: str) -> str:
+        """Macht rohe URLs klickbar, ohne die Maskierung des Fremdtexts zu zerreissen."""
+        return _URL_IM_LOG.sub(lambda m: self.link_markup(m.group(1), m.group(1)), message)
+
+    def notify(self, message: str, **kwargs: Any) -> None:  # type: ignore[override]
+        """Zeigt eine Meldung woertlich an, sie kann URLs und Servertexte enthalten."""
+        kwargs["markup"] = False
+        super().notify(ohne_steuerzeichen(message), **kwargs)
+
     # --- Source-Code-Viewer fuer defekte Links ----------------------------
 
     def source_link_markup(
@@ -1301,7 +1342,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         self._source_registry[link_id] = (source_url, target_url, link_text)
         # Label escapen: enthaelt es eckige Klammern (z.B. "[show source]"),
         # frisst Rich-Markup sie sonst als Tag und der Linktext verschwindet.
-        return f"[@click=app.show_source({link_id})]{escape_markup(label)}[/]"
+        return Markup(f"[@click=app.show_source({link_id})]{als_markup(label)}[/]")
 
     def action_show_source(self, link_id: str) -> None:
         """Holt das HTML der Quelle und oeffnet den Code-View-Modal."""
@@ -1379,13 +1420,13 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         table_text = Reporter.generate_jira_table(self._results, self.start_url, fmt=self._settings.jira_format)
 
         if not table_text:
-            self._write_log(t("log.no_errors_jira"))
+            self._write_log(tm("log.no_errors_jira"))
             self.notify(t("notify.no_errors"), severity="information")
             return
 
         self.copy_to_clipboard(table_text)
         error_count = len([r for r in self._results if r.is_error])
-        self._write_log(t("log.jira_copied", count=error_count))
+        self._write_log(tm("log.jira_copied", count=error_count))
         self.notify(t("notify.jira_copied", count=error_count))
 
     def action_save_forms(self) -> None:
@@ -1396,7 +1437,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         form_pages = [r for r in self._results if r.has_form and r.http_status_code == 200]
         if not form_pages:
-            self._write_log(t("log.no_forms"))
+            self._write_log(tm("log.no_forms"))
             self.notify(t("notify.no_forms"), severity="information")
             return
 
@@ -1405,7 +1446,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         filename = f"formulare_{hostname}_{timestamp}.json"
 
         Reporter.save_forms_report(self._results, self.start_url, filename)
-        self._write_log(t("log.forms_written", filename=self.link_markup(filename, filename), count=len(form_pages)))
+        self._write_log(tm("log.forms_written", filename=self.file_link_markup(filename), count=len(form_pages)))
         self.notify(t("notify.forms_saved", filename=filename, count=len(form_pages)))
 
     def action_sitemap_diff(self) -> None:
@@ -1441,7 +1482,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
 
         text = "\n".join(lines)
         self.copy_to_clipboard(text)
-        self._write_log(t("log.sitemap_diff_copied", missing=len(not_in_sitemap), not_crawled=len(not_crawled)))
+        self._write_log(tm("log.sitemap_diff_copied", missing=len(not_in_sitemap), not_crawled=len(not_crawled)))
         self.notify(t("notify.sitemap_diff", missing=len(not_in_sitemap), not_crawled=len(not_crawled)))
 
     def action_view_source(self) -> None:
@@ -1526,9 +1567,9 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             name = self.theme or ""
             anzeige = THEME_DISPLAY_NAMES.get(name, name)
             beschriftung = f"{anzeige} ({name})" if anzeige != name else name
-            self._write_log(t("log.theme_active", name=beschriftung))
+            self._write_log(tm("log.theme_active", name=beschriftung))
             if self._discarded_theme:
-                self._write_log(t("log.theme_unknown", name=self._discarded_theme))
+                self._write_log(tm("log.theme_unknown", name=self._discarded_theme))
                 self._discarded_theme = ""
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:

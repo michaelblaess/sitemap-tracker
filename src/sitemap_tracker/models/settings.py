@@ -8,6 +8,8 @@ import locale
 import os
 from pathlib import Path
 
+from .private_file import schreibe_privat
+
 # Einstellungsdatei im User-Verzeichnis.
 # Hinweis: bis v1.x lag das Verzeichnis unter ``~/.sitemap-generator/`` —
 # die einmalige Kopier-Migration laeuft beim App-Start in ``__main__.py``.
@@ -132,7 +134,7 @@ class Settings:
             "proxy_url": self.proxy_url,
             "jira_format": self.jira_format,
         }
-        SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        schreibe_privat(SETTINGS_FILE, json.dumps(data, indent=2))
 
     @classmethod
     def load(cls) -> Settings:

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
+from urllib.parse import quote
 
 from ..i18n import t
 from ..models.crawl_result import CrawlResult, CrawlStats, PageStatus
+from ..models.text_safety import ohne_steuerzeichen
+
+# Zeichen, die in URLs stehen bleiben. Klammern und Pipes beenden Links und Zellen.
+_URL_ZEICHEN = "/:?#@&=%+,;~$'*-._"
 
 
 class Reporter:
@@ -135,8 +141,8 @@ class Reporter:
             if r.referring_pages:
                 refs = []
                 for ref in r.referring_pages:
-                    link_text = ref.get("link_text", "").strip()
-                    ref_url = ref.get("url", "")
+                    link_text = Reporter._wiki_text(ref.get("link_text", "").strip())
+                    ref_url = Reporter._wiki_url(ref.get("url", ""))
                     if link_text:
                         # Linktext + URL getrennt (kein [text|url] Format,
                         # da Pipe in JIRA-Tabellenzellen als Zellseparator
@@ -150,7 +156,7 @@ class Reporter:
                 referring = "-"
 
             # URL in erster Spalte als klickbaren JIRA-Link formatieren
-            lines.append(f"|[{r.url}]|{http_code}|{status}|{referring}|")
+            lines.append(f"|[{Reporter._wiki_url(r.url)}]|{http_code}|{status}|{referring}|")
 
         return "\n".join(lines)
 
@@ -174,7 +180,7 @@ class Reporter:
                     link_text = ref.get("link_text", "").strip()
                     ref_url = ref.get("url", "")
                     if link_text:
-                        refs.append(f"[{Reporter._md_cell(link_text)}]({ref_url})")
+                        refs.append(f"[{Reporter._md_linktext(link_text)}]({Reporter._md_url(ref_url)})")
                     else:
                         refs.append(Reporter._md_cell(ref_url))
                 referring = "<br>".join(refs)
@@ -185,6 +191,28 @@ class Reporter:
             lines.append(f"| {' | '.join(cells)} |")
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _wiki_text(text: str) -> str:
+        """Maskiert Fremdtext fuer Jira-Wiki-Markup (Links, Bilder, Makros, Zellen)."""
+        einzeilig = " ".join(ohne_steuerzeichen(text).split())
+        return re.sub(r"([\\\[\]{}|!])", r"\\\1", einzeilig)
+
+    @staticmethod
+    def _wiki_url(url: str) -> str:
+        """Kodiert Zeichen, die einen Jira-Link oder die Tabellenzelle beenden."""
+        return quote(ohne_steuerzeichen(url), safe=_URL_ZEICHEN + "()")
+
+    @staticmethod
+    def _md_url(url: str) -> str:
+        """Kodiert Zeichen, die einen Markdown-Link beenden."""
+        return quote(ohne_steuerzeichen(url), safe=_URL_ZEICHEN)
+
+    @staticmethod
+    def _md_linktext(text: str) -> str:
+        """Maskiert Fremdtext, damit er im Markdown-Linktext nichts ausloest."""
+        einzeilig = " ".join(ohne_steuerzeichen(text).split())
+        return re.sub(r"([\\\[\]<>`|!*_])", r"\\\1", einzeilig)
 
     @staticmethod
     def _md_cell(text: str) -> str:

@@ -124,9 +124,6 @@ class HistoryScreen(ModalScreen[HistoryEntry | None]):
                         params.append(f"-t {entry.timeout}")
                     if entry.max_depth != 10:
                         params.append(f"-d {entry.max_depth}")
-                    if entry.cookies:
-                        cookie_names = ", ".join(c.get("name", "?") for c in entry.cookies)
-                        params.append(f"--cookie {cookie_names}")
                     if entry.user_agent:
                         params.append("--user-agent ...")
                     param_str = "  ".join(params) if params else "-"

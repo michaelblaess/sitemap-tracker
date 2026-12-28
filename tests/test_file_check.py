@@ -191,11 +191,9 @@ class TestDialogDurchlauf:
         from sitemap_tracker.app import SitemapTrackerApp
         from sitemap_tracker.models.crawl_result import CrawlResult
 
-        app = SitemapTrackerApp(start_url="https://example.com")
+        app = SitemapTrackerApp(start_url=server)
         app._ask_disclaimer = lambda: None  # type: ignore[method-assign]
-        return app, CrawlResult(
-            url="https://example.com/", http_status_code=200, content_type="text/html"
-        )
+        return app, CrawlResult(url="https://example.com/", http_status_code=200, content_type="text/html")
 
     async def test_taste_oeffnet_dialog_und_prueft(self, server: str) -> None:
         from textual.widgets import Button, DataTable, Input
@@ -231,9 +229,7 @@ class TestDialogDurchlauf:
             erste = [str(z) for z in tabelle.get_row_at(0)]
             assert erste[0] == "404", f"die kaputte Datei gehoert nach oben: {erste}"
 
-    async def test_export_in_die_zwischenablage(
-        self, server: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_export_in_die_zwischenablage(self, server: str, monkeypatch: pytest.MonkeyPatch) -> None:
         """Die volle URL muss rauskopierbar sein - in der Tabelle ist sie gekuerzt."""
         from textual.widgets import Button
 
@@ -308,9 +304,7 @@ class TestCrawlerSammeltDateien:
         crawler = Crawler(start_url="https://example.com")
         eingereiht = crawler._enqueue("https://example.com/handbuch.pdf", 1, "https://example.com/")
         assert eingereiht is False, "PDFs werden weiterhin nicht gecrawlt"
-        assert crawler.document_links == {
-            "https://example.com/handbuch.pdf": "https://example.com/"
-        }
+        assert crawler.document_links == {"https://example.com/handbuch.pdf": "https://example.com/"}
 
     def test_html_landet_nicht_in_der_dateiliste(self) -> None:
         crawler = Crawler(start_url="https://example.com")
@@ -326,9 +320,7 @@ class TestCrawlerSammeltDateien:
         """
         crawler = Crawler(start_url="https://example.com", max_depth=1)
         # Tiefe erschoepft (depth + 1 > max_depth), Link zeigt auf ein PDF.
-        crawler._verarbeite_link_jenseits_der_tiefe(
-            "https://example.com/tief.pdf", "https://example.com/seite"
-        )
+        crawler._verarbeite_link_jenseits_der_tiefe("https://example.com/tief.pdf", "https://example.com/seite")
         assert "https://example.com/tief.pdf" in crawler.document_links
 
     def test_eingebettetes_pdf_wird_gefunden(self) -> None:
@@ -342,12 +334,7 @@ class TestCrawlerSammeltDateien:
             <object data="/objekt.pdf"></object>
         """
         crawler = Crawler(start_url="https://example.com")
-        gefunden = {
-            url
-            for url, _ in crawler._extract_links(
-                BeautifulSoup(html, "lxml"), "https://example.com/"
-            )
-        }
+        gefunden = {url for url, _ in crawler._extract_links(BeautifulSoup(html, "lxml"), "https://example.com/")}
         assert gefunden == {
             "https://example.com/normal.pdf",
             "https://example.com/eingebettet.pdf",
@@ -366,10 +353,7 @@ class TestCrawlerSammeltDateien:
         html = '<a href="https://kunde.example/files/docs/preis.pdf">Preise</a>'
         crawler = Crawler(start_url="https://www.kunde.example")
         gefunden = {
-            url
-            for url, _ in crawler._extract_links(
-                BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite"
-            )
+            url for url, _ in crawler._extract_links(BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite")
         }
         assert "https://kunde.example/files/docs/preis.pdf" in gefunden
 
@@ -383,9 +367,7 @@ class TestCrawlerSammeltDateien:
 
         html = '<a href="https://kunde.example/bereich-a/seite">Seite</a>'
         crawler = Crawler(start_url="https://www.kunde.example")
-        assert not crawler._extract_links(
-            BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite"
-        )
+        assert not crawler._extract_links(BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite")
 
     def test_vergessenes_test_praefix_wird_mitgenommen(self) -> None:
         """Redakteure uebernehmen Links aus der Testumgebung und vergessen sie.
@@ -397,10 +379,7 @@ class TestCrawlerSammeltDateien:
         html = '<a href="https://test.kunde.example/files/docs/preis.pdf">Preise</a>'
         crawler = Crawler(start_url="https://www.kunde.example")
         gefunden = {
-            url
-            for url, _ in crawler._extract_links(
-                BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite"
-            )
+            url for url, _ in crawler._extract_links(BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite")
         }
         assert "https://test.kunde.example/files/docs/preis.pdf" in gefunden
         assert crawler.ist_fremde_umgebung("https://test.kunde.example/files/docs/preis.pdf")
@@ -442,9 +421,7 @@ class TestCrawlerSammeltDateien:
 
         html = '<a href="https://shop.kunde.example/files/docs/x.pdf">Fremd</a>'
         crawler = Crawler(start_url="https://www.kunde.example")
-        assert not crawler._extract_links(
-            BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite"
-        )
+        assert not crawler._extract_links(BeautifulSoup(html, "lxml"), "https://www.kunde.example/seite")
 
     def test_erster_fundort_bleibt_erhalten(self) -> None:
         """Dieselbe Datei auf mehreren Seiten - der erste Fundort genuegt."""

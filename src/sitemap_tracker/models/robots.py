@@ -2,31 +2,52 @@
 
 from __future__ import annotations
 
-import re
 from urllib.parse import urlparse, urlunparse
 
-import httpx
+from .http_client import MAX_ROBOTS_BYTES, erstelle_client, hole
+from .url_utils import ist_web_url
 
 
-def _compile_pattern(pattern: str) -> re.Pattern[str]:
-    """Uebersetzt ein robots-Pfadmuster in eine Regex.
+class RobotsMuster:
+    """Ein robots-Pfadmuster nach RFC 9309.
 
-    Der Standard (RFC 9309) kennt zwei Sonderzeichen: `*` fuer eine beliebige
-    Zeichenfolge und `$` am Ende fuer "Pfad endet hier". Ohne diese Behandlung
-    greifen reale Regeln nie - z.B. `Disallow: /*CR-Dokumentation.pdf$` von
-    spiegel.de, weil kein Pfad buchstaeblich mit `/*CR-` beginnt.
+    Der Standard kennt zwei Sonderzeichen: `*` fuer eine beliebige Zeichenfolge und
+    `$` am Ende fuer "Pfad endet hier". Ohne diese Behandlung greifen reale Regeln
+    nie - z.B. `Disallow: /*CR-Dokumentation.pdf$` von spiegel.de, weil kein Pfad
+    buchstaeblich mit `/*CR-` beginnt.
 
-    Args:
-        pattern:
-        Pfadmuster aus einer Disallow-/Allow-Zeile.
-
-    Returns:
-        Kompilierte Regex, die am Pfadanfang ankert.
+    Bewusst ohne Regex: viele `*` in einem Muster wuerden dort exponentiell viele
+    Wege durchprobieren und die Anwendung einfrieren.
     """
-    anchored_end = pattern.endswith("$")
-    raw = pattern[:-1] if anchored_end else pattern
-    body = "".join(".*" if char == "*" else re.escape(char) for char in raw)
-    return re.compile(f"^{body}$" if anchored_end else f"^{body}")
+
+    def __init__(self, muster: str) -> None:
+        self._am_ende = muster.endswith("$")
+        self._anfang, *self._teile = (muster[:-1] if self._am_ende else muster).split("*")
+
+    def passt(self, pfad: str) -> bool:
+        """Prueft, ob das Muster ab dem Pfadanfang passt.
+
+        Args:
+            pfad:
+                Pfad samt Query.
+
+        Returns:
+            True bei einem Treffer.
+        """
+        if not pfad.startswith(self._anfang):
+            return False
+        if not self._teile:
+            return not self._am_ende or pfad == self._anfang
+        position = len(self._anfang)
+        for teil in self._teile[:-1]:
+            fund = pfad.find(teil, position)
+            if fund < 0:
+                return False
+            position = fund + len(teil)
+        letzter = self._teile[-1]
+        if self._am_ende:
+            return len(pfad) - len(letzter) >= position and pfad.endswith(letzter)
+        return pfad.find(letzter, position) >= 0
 
 
 class RobotsChecker:
@@ -36,9 +57,9 @@ class RobotsChecker:
     """
 
     def __init__(self) -> None:
-        # (Musterlaenge, kompiliertes Muster, erlaubt) - die Laenge entscheidet,
+        # (Musterlaenge, Muster, erlaubt) - die Laenge entscheidet,
         # welche Regel bei mehreren Treffern gewinnt (spezifischste zuerst).
-        self._rules: list[tuple[int, re.Pattern[str], bool]] = []
+        self._rules: list[tuple[int, RobotsMuster, bool]] = []
         self._sitemaps: list[str] = []
         self._loaded = False
 
@@ -58,21 +79,11 @@ class RobotsChecker:
         parsed = urlparse(base_url)
         robots_url = urlunparse((parsed.scheme, parsed.netloc, "/robots.txt", "", "", ""))
 
-        jar = httpx.Cookies()
-        for c in cookies or []:
-            jar.set(c["name"], c["value"])
-
         try:
-            async with httpx.AsyncClient(
-                timeout=10.0,
-                follow_redirects=True,
-                verify=False,
-                cookies=jar,
-                proxy=proxy.strip() or None,
-            ) as client:
-                response = await client.get(robots_url)
-                if response.status_code == 200:
-                    self._parse(response.text)
+            async with erstelle_client(base_url, cookies=cookies, timeout=10.0, proxy=proxy) as client:
+                antwort = await hole(client, robots_url, MAX_ROBOTS_BYTES)
+                if antwort.response.status_code == 200:
+                    self._parse(antwort.text)
                     self._loaded = True
         except Exception:
             # robots.txt nicht erreichbar - alles erlaubt
@@ -116,7 +127,7 @@ class RobotsChecker:
                 # Sitemap-Eintraege sind global
                 if lower.startswith("sitemap:"):
                     url = line[len("sitemap:") :].strip()
-                    if url:
+                    if ist_web_url(url):
                         self._sitemaps.append(url)
                 continue
 
@@ -124,14 +135,14 @@ class RobotsChecker:
             if lower.startswith("disallow:"):
                 path = line[len("disallow:") :].strip()
                 if path:  # "Disallow:" ohne Pfad heisst: alles erlaubt
-                    self._rules.append((len(path), _compile_pattern(path), False))
+                    self._rules.append((len(path), RobotsMuster(path), False))
             elif lower.startswith("allow:"):
                 path = line[len("allow:") :].strip()
                 if path:
-                    self._rules.append((len(path), _compile_pattern(path), True))
+                    self._rules.append((len(path), RobotsMuster(path), True))
             elif lower.startswith("sitemap:"):
                 url = line[len("sitemap:") :].strip()
-                if url:
+                if ist_web_url(url):
                     self._sitemaps.append(url)
 
     def is_allowed(self, url: str) -> bool:
@@ -157,7 +168,7 @@ class RobotsChecker:
         best_length = -1
         allowed = True
         for length, pattern, rule_allows in self._rules:
-            if not pattern.search(path):
+            if not pattern.passt(path):
                 continue
             if length > best_length or (length == best_length and rule_allows):
                 best_length = length

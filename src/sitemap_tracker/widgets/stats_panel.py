@@ -14,6 +14,7 @@ from textual.widgets import Static
 
 from ..i18n import t
 from ..models.crawl_result import CrawlResult, SeoInfo
+from ..models.text_safety import ohne_steuerzeichen
 from ..services.page_analysis import detect_issues
 
 
@@ -117,6 +118,7 @@ class StatsPanel(VerticalScroll):
         Returns:
             Text-Objekt mit fold-overflow (nur der Wert, ohne Label).
         """
+        value = ohne_steuerzeichen(value)
         if link_url:
             link_markup_fn = getattr(self.app, "link_markup", None)
             if callable(link_markup_fn):
@@ -240,7 +242,7 @@ class StatsPanel(VerticalScroll):
         issues = detect_issues(result)
         if not issues:
             return None
-        body: list = [Text(f"  • {issue}", style="yellow") for issue in issues]
+        body: list = [Text(f"  • {ohne_steuerzeichen(issue)}", style="yellow") for issue in issues]
         return self._panel(t("detail.issues_heading"), body, border_style="red")
 
     def _referring_panel(self, result: CrawlResult) -> Panel:
@@ -257,7 +259,7 @@ class StatsPanel(VerticalScroll):
         target_url = result.url
         entries = list(result.referring_pages)
         for idx, ref in enumerate(entries):
-            link_text = ref.get("link_text", "").strip() or "Link"
+            link_text = ohne_steuerzeichen(ref.get("link_text", "")).strip() or "Link"
             ref_url = _sanitize_url(ref.get("url", ""))
             ref_line = Text(overflow="fold")
             ref_line.append(f'  "{link_text}" → ')

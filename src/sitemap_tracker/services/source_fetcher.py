@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import NamedTuple
 from urllib.parse import unquote, urlparse
 
-import httpx
+from ..models.http_client import MAX_SEITE_BYTES, AntwortZuGrossError, erstelle_client, hole
 
 _DEFAULT_TIMEOUT = 10.0
 
@@ -61,24 +61,13 @@ async def fetch_and_locate(
         ``SourceLocation`` mit HTML, Zeile, Spalte — Zeile=0 wenn der
         Link nicht direkt im HTML steht (z.B. via JS nachgeladen).
     """
-    jar = httpx.Cookies()
-    if cookies:
-        parsed = urlparse(source_url)
-        domain = parsed.hostname or ""
-        for c in cookies:
-            jar.set(c.get("name", ""), c.get("value", ""), domain=domain, path="/")
-    headers = {"User-Agent": user_agent} if user_agent else {}
-
-    async with httpx.AsyncClient(
-        follow_redirects=True,
-        timeout=timeout,
-        verify=False,
-        cookies=jar,
-        headers=headers,
-        proxy=proxy.strip() or None,
+    async with erstelle_client(
+        source_url, cookies=cookies, timeout=timeout, user_agent=user_agent, proxy=proxy
     ) as client:
-        response = await client.get(source_url)
-        html = response.text
+        antwort = await hole(client, source_url, MAX_SEITE_BYTES)
+    if not antwort.vollstaendig:
+        raise AntwortZuGrossError(MAX_SEITE_BYTES)
+    html = antwort.text
 
     line, col, length = _locate(html, target_url, source_url=source_url, link_text=link_text)
     return SourceLocation(html=html, line=line, column=col, length=length)

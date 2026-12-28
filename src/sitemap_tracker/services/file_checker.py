@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ..models.crawl_result import friendly_error_message
+from ..models.http_client import erstelle_client
 from ..models.url_utils import ohne_umgebungspraefix, umgebung_von
 from .rate_limit import RateLimiter
 
@@ -160,10 +161,13 @@ class FileChecker:
         proxy: str = "",
         cookies: list[dict[str, str]] | None = None,
         basis_host: str = "",
+        start_url: str = "",
     ) -> None:
+        # An den Host der Start-URL sind die Cookies gebunden, ohne sie gehen keine mit.
+        self._start_url = start_url
         # Host der gecrawlten Site - dient nur dazu, Dateien aus einer anderen
         # Umgebung (test./prod./...) als solche zu kennzeichnen.
-        self._basis_host = basis_host
+        self._basis_host = basis_host or urlparse(start_url).netloc
         self._timeout = timeout
         self._concurrency = max(1, concurrency)
         self._limiter = RateLimiter(rate_per_minute)
@@ -198,17 +202,12 @@ class FileChecker:
         ergebnisse: list[FileCheckResult] = []
         sperre = asyncio.Semaphore(self._concurrency)
 
-        jar = httpx.Cookies()
-        for c in self._cookies:
-            jar.set(c["name"], c["value"])
-
-        async with httpx.AsyncClient(
+        async with erstelle_client(
+            self._start_url,
+            cookies=self._cookies,
             timeout=float(self._timeout),
-            follow_redirects=True,
-            verify=False,
-            cookies=jar,
-            headers={"User-Agent": self._user_agent} if self._user_agent else None,
-            proxy=self._proxy or None,
+            user_agent=self._user_agent,
+            proxy=self._proxy,
         ) as client:
 
             async def eine(url: str, fundort: str) -> None:
@@ -241,8 +240,8 @@ class FileChecker:
         """
         if not self._basis_host:
             return False
-        ziel = urlparse(url).netloc.lower().split(":")[0]
-        eigen = self._basis_host.lower().split(":")[0]
+        ziel = urlparse(url).netloc
+        eigen = self._basis_host
         if ohne_umgebungspraefix(ziel) != ohne_umgebungspraefix(eigen):
             return False  # andere Site, nicht bloss eine andere Umgebung
         # Nur ein ABWEICHENDES Umgebungs-Praefix ist ein Fund. "kunde.example" und
@@ -258,7 +257,9 @@ class FileChecker:
             if antwort.status_code in _HEAD_NICHT_UNTERSTUETZT:
                 # Server mag kein HEAD - minimalen GET nachschieben, der laedt
                 # dank Range nur das erste Byte statt der ganzen Datei.
-                antwort = await client.get(url, headers={"Range": "bytes=0-0"})
+                # Der Inhalt wird nie gelesen, falls der Server Range ignoriert.
+                async with client.stream("GET", url, headers={"Range": "bytes=0-0"}) as antwort:
+                    pass
                 ergebnis.per_get_geprueft = True
             ergebnis.status_code = antwort.status_code
             ergebnis.content_type = antwort.headers.get("content-type", "")

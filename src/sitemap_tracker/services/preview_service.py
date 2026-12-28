@@ -23,6 +23,8 @@ from pathlib import Path
 
 from playwright.async_api import Browser, Page, Playwright, async_playwright
 
+from .browser_start import browser_optionen
+
 # Typ fuer den optionalen Fortschritts-Callback. Bekommt einen semantischen
 # Phasen-Schluessel ("navigate", "consent", "render", "capture"), den die UI
 # uebersetzt und live anzeigt.
@@ -37,6 +39,11 @@ CACHE_DIR = Path.home() / ".sitemap-tracker" / "preview-cache"
 # TTL-Fallback fuer Eintraege ohne verlaesslichen HTTP-Validator: nach Ablauf
 # wird der Screenshot neu erzeugt (faengt unsichtbare CSS-/Asset-Aenderungen ab).
 _TTL_SECONDS = 14 * 24 * 3600
+
+# Grenzen gegen Seiten, die endlos wachsen oder das Laden nie beenden.
+_MAX_SCROLL_SCHRITTE = 60
+_MAX_SEKUNDEN = 60
+_MAX_BILDER_IM_SPEICHER = 100
 
 
 class PreviewService:
@@ -59,9 +66,7 @@ class PreviewService:
         # Optionaler Corporate-Proxy (Zscaler) fuer den Sidecar-Browser.
         self._proxy = proxy.strip()
 
-    async def capture(
-        self, url: str, validator: str = "", on_phase: PhaseCallback | None = None
-    ) -> bytes | None:
+    async def capture(self, url: str, validator: str = "", on_phase: PhaseCallback | None = None) -> bytes | None:
         """Liefert einen PNG-Screenshot der Seite (aus Cache, wenn frisch).
 
         Args:
@@ -99,16 +104,19 @@ class PreviewService:
                 browser = await self._ensure_browser()
                 page = await browser.new_page(viewport=_VIEWPORT, ignore_https_errors=True)  # type: ignore[arg-type]
                 try:
-                    self._emit(on_phase, "navigate")
-                    await page.goto(url, wait_until="load", timeout=15000)
-                    await self._prepare_page(page, on_phase)
-                    self._emit(on_phase, "capture")
-                    data = await page.screenshot(type="png")
+                    async with asyncio.timeout(_MAX_SEKUNDEN):
+                        self._emit(on_phase, "navigate")
+                        await page.goto(url, wait_until="load", timeout=15000)
+                        await self._prepare_page(page, on_phase)
+                        self._emit(on_phase, "capture")
+                        data = await page.screenshot(type="png")
                 finally:
                     await page.close()
             except Exception:
                 return None
 
+        while len(self._mem) >= _MAX_BILDER_IM_SPEICHER:
+            del self._mem[next(iter(self._mem))]
         self._mem[url] = (validator, data)
         self._save_disk(url, validator, data)
         return data
@@ -207,10 +215,14 @@ class PreviewService:
             scroll_height = await page.evaluate("document.documentElement.scrollHeight")
 
             if scroll_height > viewport_height:
-                current = 0
-                while current < scroll_height:
-                    current += viewport_height
-                    await page.evaluate(f"window.scrollTo(0, {current})")
+                # Die Seite bestimmt beide Werte, die Schrittzahl deshalb nicht.
+                for _ in range(_MAX_SCROLL_SCHRITTE):
+                    am_ende = await page.evaluate(
+                        "() => { window.scrollBy(0, window.innerHeight);"
+                        " return window.scrollY + window.innerHeight >= document.documentElement.scrollHeight; }"
+                    )
+                    if am_ende:
+                        break
                     await page.wait_for_timeout(150)
                 await page.evaluate("window.scrollTo(0, 0)")
                 await page.wait_for_timeout(300)
@@ -295,9 +307,8 @@ class PreviewService:
         if self._browser is None:
             self._playwright = await async_playwright().start()
             self._browser = await self._playwright.chromium.launch(
-                headless=True,
-                args=["--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox"],
                 proxy={"server": self._proxy} if self._proxy else None,
+                **browser_optionen(headless=True),
             )
         return self._browser
 

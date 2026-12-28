@@ -23,6 +23,11 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from ..i18n import t
+from ..models.text_safety import ohne_steuerzeichen
+from ..models.url_utils import ist_web_url
+
+# Laengste angezeigte Zeile. Der Puffer der Anzeige ist Zeilenzahl mal Zeilenlaenge.
+_MAX_ZEILE = 2_000
 
 
 class SourceViewScreen(ModalScreen[None]):
@@ -90,6 +95,7 @@ class SourceViewScreen(ModalScreen[None]):
     ) -> None:
         super().__init__()
         self._html = html
+        self._zeilen = self._anzeige_zeilen(html, line, column)
         self._line = line
         self._column = column
         self._length = length
@@ -104,7 +110,7 @@ class SourceViewScreen(ModalScreen[None]):
                 info += f"\n{t('source_view.found_line', line=self._line)}"
             else:
                 info += f"\n{t('source_view.not_found')}"
-            yield Static(info, id="source-info")
+            yield Static(ohne_steuerzeichen(info), id="source-info", markup=False)
             with ScrollableContainer(id="src-scroll"):
                 yield Static(self._build_syntax(), id="src-content")
             with Horizontal(id="button-row"):
@@ -119,6 +125,33 @@ class SourceViewScreen(ModalScreen[None]):
     _THEME = "github-dark"
     _HIGHLIGHT_BG = "#3a2f00"
 
+    @staticmethod
+    def _anzeige_zeilen(html: str, line: int, column: int) -> list[str]:
+        """Bereitet den Quelltext fuer die Anzeige auf.
+
+        Steuerzeichen entfallen. Ueberlange Zeilen (minifiziertes HTML) werden auf
+        einen Ausschnitt gekuerzt, in der Trefferzeile auf den um die Fundstelle.
+
+        Args:
+            html:
+                Der Quelltext der Seite.
+            line:
+                Zeile des Treffers (1-basiert, 0 = keiner).
+            column:
+                Spalte des Treffers (1-basiert).
+
+        Returns:
+            Die anzuzeigenden Zeilen, Anzahl wie im Original.
+        """
+        zeilen: list[str] = []
+        for nummer, zeile in enumerate(html.split("\n"), start=1):
+            if len(zeile) > _MAX_ZEILE:
+                von = max(0, column - _MAX_ZEILE // 4) if nummer == line else 0
+                bis = von + _MAX_ZEILE
+                zeile = f"{'... ' if von else ''}{zeile[von:bis]}{' ...' if bis < len(zeile) else ''}"
+            zeilen.append(ohne_steuerzeichen(zeile))
+        return zeilen
+
     def _build_syntax(self) -> RenderableType:
         """Baut die Code-Anzeige mit Pygments-Highlight + sichtbarer Fundstelle.
 
@@ -129,20 +162,20 @@ class SourceViewScreen(ModalScreen[None]):
         Bloecken fuer Code davor und danach. ``start_line=`` haelt die
         Zeilennummerierung durchgaengig.
         """
+        lines = self._zeilen
         if self._line <= 0:
             return Syntax(
-                self._html,
+                "\n".join(lines),
                 "html",
                 line_numbers=True,
                 theme=self._THEME,
                 word_wrap=False,
                 indent_guides=False,
             )
-        lines = self._html.split("\n")
         idx = self._line - 1
         if idx >= len(lines):
             return Syntax(
-                self._html,
+                "\n".join(lines),
                 "html",
                 line_numbers=True,
                 theme=self._THEME,
@@ -205,7 +238,7 @@ class SourceViewScreen(ModalScreen[None]):
             static = self.query_one("#src-content", Static)
             # +7 fuer Zeilennummer-Gutter (Pygments: 4 Stellen + Padding) +
             # 2 Padding der ScrollableContainer.
-            max_chars = max((len(line) for line in self._html.split("\n")), default=80)
+            max_chars = max((len(line) for line in self._zeilen), default=80)
             static.styles.width = max_chars + 8
         if self._line > 0:
             self.call_after_refresh(self._scroll_to_match)
@@ -235,7 +268,7 @@ class SourceViewScreen(ModalScreen[None]):
 
     def _open_in_browser(self) -> None:
         """Oeffnet die Quell-URL im Standard-Browser."""
-        if not self._source_url:
+        if not ist_web_url(self._source_url):
             return
         with contextlib.suppress(Exception):
             webbrowser.open(self._source_url)

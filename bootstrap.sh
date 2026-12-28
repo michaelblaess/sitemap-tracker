@@ -14,7 +14,7 @@ echo "[1/3] venv + dependencies (uv sync)..."
 uv sync --extra dev
 
 echo "[2/3] Nuitka build tool..."
-uv pip install nuitka
+uv pip install nuitka==4.2.2
 
 echo "[3/3] Playwright Chromium..."
 uv run playwright install chromium

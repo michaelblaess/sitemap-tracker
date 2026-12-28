@@ -18,6 +18,9 @@ def friendly_error_message(error: Exception) -> str:
     """
     from ..i18n import t
 
+    if isinstance(error, TimeoutError):
+        return t("error.timeout")
+
     msg = str(error).lower()
 
     if "getaddrinfo failed" in msg or "name or service not known" in msg:

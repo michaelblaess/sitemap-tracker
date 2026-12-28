@@ -16,6 +16,7 @@ from textual_widgets import ContextMenuItem, ContextMenuScreen, SearchInputWithH
 
 from ..i18n import current_language, t
 from ..models.crawl_result import CrawlResult, PageStatus
+from ..models.text_safety import ohne_steuerzeichen
 from .page_tree import PageTree, _canon
 
 
@@ -30,7 +31,7 @@ def _format_size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.1f}".replace(".", ",") + " MB"
 
 
-def _format_last_modified(raw: str) -> str:
+def _format_last_modified(raw: str) -> Text:
     """Last-Modified-HTTP-Header kompakt formatieren (DE: TT.MM.JJJJ, EN: ISO).
 
     Akzeptiert das RFC-1123-Format (z.B. ``Sat, 16 May 2026 15:46:36 GMT``)
@@ -38,16 +39,16 @@ def _format_last_modified(raw: str) -> str:
     Tabelle nicht.
     """
     if not raw:
-        return "-"
+        return Text("-")
     from email.utils import parsedate_to_datetime
 
     try:
         dt = parsedate_to_datetime(raw)
-    except (TypeError, ValueError):
-        return raw[:10]
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return Text(ohne_steuerzeichen(raw)[:10])
     if current_language() == "de":
-        return dt.strftime("%d.%m.%Y")
-    return dt.strftime("%Y-%m-%d")
+        return Text(dt.strftime("%d.%m.%Y"))
+    return Text(dt.strftime("%Y-%m-%d"))
 
 
 # Spinner-Frames fuer CRAWLING-Status
@@ -267,7 +268,7 @@ class UrlTable(Static):
             return Text(code_str, style="bold red")
         return code_str
 
-    def _url_cell(self, result: CrawlResult) -> Text | str:
+    def _url_cell(self, result: CrawlResult) -> Text:
         """Erzeugt eine farbcodierte Zelle fuer die URL.
 
         Externe Redirects: dim (ausgegraut).
@@ -277,13 +278,13 @@ class UrlTable(Static):
             result: Das CrawlResult.
 
         Returns:
-            Rich Text oder einfacher String.
+            Rich Text, damit eckige Klammern der URL woertlich erscheinen.
         """
         if result.is_external_redirect:
             return Text(result.url, style="dim")
         if self._sitemap_urls and result.http_status_code == 200 and result.url not in self._sitemap_urls:
             return Text(result.url, style="dark_orange")
-        return result.url
+        return Text(result.url)
 
     def set_sitemap_urls(self, urls: set[str]) -> None:
         """Setzt die offizielle Sitemap-URL-Liste fuer farbliche Markierung.

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from xml.dom import minidom
 
 from .crawl_result import CrawlResult, PageStatus
+from .text_safety import ohne_steuerzeichen
 from .url_utils import normalize_url, same_host
 
 # Max URLs pro Sitemap-Datei laut Standard
@@ -158,11 +159,11 @@ class SitemapWriter:
             url_elem = ET.SubElement(root, "url")
 
             loc = ET.SubElement(url_elem, "loc")
-            loc.text = result.url
+            loc.text = ohne_steuerzeichen(result.url)
 
             if result.last_modified:
                 lastmod = ET.SubElement(url_elem, "lastmod")
-                lastmod.text = result.last_modified
+                lastmod.text = ohne_steuerzeichen(result.last_modified)
 
             # Priority basierend auf Crawl-Tiefe schaetzen
             priority = ET.SubElement(url_elem, "priority")

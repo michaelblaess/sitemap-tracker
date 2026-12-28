@@ -10,10 +10,12 @@ from __future__ import annotations
 import getpass
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
+
+from .private_file import schreibe_privat
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,6 @@ class HistoryEntry:
         render: True=Playwright-Rendering, False=httpx.
         respect_robots: True=robots.txt beachten.
         user_agent: Custom User-Agent oder leer.
-        cookies: Liste der Cookies als Dicts.
         total_crawled: Anzahl gecrawlter URLs (nach Crawl-Ende).
         total_2xx: Anzahl 2xx-Responses.
         total_3xx: Anzahl 3xx-Responses (Redirects).
@@ -52,7 +53,6 @@ class HistoryEntry:
     render: bool = False
     respect_robots: bool = True
     user_agent: str = ""
-    cookies: list[dict[str, str]] = field(default_factory=list)
     total_crawled: int = 0
     total_2xx: int = 0
     total_3xx: int = 0
@@ -75,7 +75,6 @@ class HistoryEntry:
             "render": self.render,
             "respect_robots": self.respect_robots,
             "user_agent": self.user_agent,
-            "cookies": self.cookies,
             "total_crawled": self.total_crawled,
             "total_2xx": self.total_2xx,
             "total_3xx": self.total_3xx,
@@ -103,7 +102,6 @@ class HistoryEntry:
             render=data.get("render", False),
             respect_robots=data.get("respect_robots", True),
             user_agent=data.get("user_agent", ""),
-            cookies=data.get("cookies", []),
             total_crawled=int(data.get("total_crawled", 0)),
             total_2xx=int(data.get("total_2xx", 0)),
             total_3xx=int(data.get("total_3xx", 0)),
@@ -143,10 +141,6 @@ class HistoryEntry:
 
         if self.timeout != 30:
             parts.append(f"-t {self.timeout}")
-
-        if self.cookies:
-            cookie_names = ", ".join(c.get("name", "?") for c in self.cookies)
-            parts.append(f"--cookie {cookie_names}")
 
         if self.user_agent:
             parts.append("--user-agent ...")
@@ -199,10 +193,7 @@ class History:
         try:
             History.HISTORY_DIR.mkdir(parents=True, exist_ok=True)
             data = [entry.to_dict() for entry in entries]
-            History.HISTORY_FILE.write_text(
-                json.dumps(data, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            schreibe_privat(History.HISTORY_FILE, json.dumps(data, indent=2, ensure_ascii=False))
         except Exception as exc:
             logger.warning("History konnte nicht gespeichert werden: %s", exc)
 

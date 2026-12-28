@@ -9,6 +9,31 @@ from __future__ import annotations
 from urllib.parse import quote, unquote, urlparse, urlunparse
 
 
+def ist_web_url(url: str) -> bool:
+    """Prueft, ob eine Adresse aus fremdem Inhalt abgerufen werden darf.
+
+    Args:
+        url:
+            Die Adresse, z.B. aus einer Sitemap oder einem Link.
+
+    Returns:
+        True bei http(s) mit Hostname. False bei anderen Schemata, ungueltigen
+        Adressen und eingebetteten Zugangsdaten (``https://name@host/``).
+    """
+    try:
+        parsed = urlparse(url)
+        _ = parsed.port  # wirft bei ungueltigem Port
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname) and "@" not in parsed.netloc
+
+
+def _nur_host(netloc: str) -> str:
+    """Entfernt Zugangsdaten und Port. Der Host steht hinter dem letzten ``@``."""
+    rest = netloc.lower().rpartition("@")[2]
+    return rest.partition("]")[0] + "]" if rest.startswith("[") else rest.split(":")[0]
+
+
 def normalize_url(url: str) -> str:
     """Normalisiert eine URL fuer Deduplizierung.
 
@@ -42,8 +67,9 @@ def normalize_url(url: str) -> str:
 
     query = unquote(parsed.query)
     query = quote(query, safe="/:@!$&'*+,;=-._~?=")
+    params = quote(unquote(parsed.params), safe="/:@!$&'*+,;=-._~")
 
-    return urlunparse((scheme, netloc, path, parsed.params, query, ""))
+    return urlunparse((scheme, netloc, path, params, query, ""))
 
 
 def same_host(host_a: str, host_b: str) -> bool:
@@ -64,8 +90,8 @@ def same_host(host_a: str, host_b: str) -> bool:
     Returns:
         True wenn beide denselben Host bezeichnen, sonst False.
     """
-    norm_a = host_a.lower().split(":")[0]
-    return bool(norm_a) and norm_a == host_b.lower().split(":")[0]
+    norm_a = _nur_host(host_a)
+    return bool(norm_a) and norm_a == _nur_host(host_b)
 
 
 # Praefixe, die KEINE eigene Umgebung bezeichnen: "www.kunde.example" und
@@ -106,7 +132,7 @@ def umgebung_von(host: str) -> str:
     Returns:
         Das Umgebungs-Praefix ohne Punkt, oder ``""`` fuer das Standardsystem.
     """
-    rein = host.lower().split(":")[0]
+    rein = _nur_host(host)
     for praefix in UMGEBUNGS_PRAEFIXE:
         if rein.startswith(praefix):
             return praefix.rstrip(".")
@@ -128,7 +154,7 @@ def ohne_umgebungspraefix(host: str) -> str:
     Returns:
         Der Host in Kleinschreibung, ohne Port und ohne bekanntes Praefix.
     """
-    rein = host.lower().split(":")[0]
+    rein = _nur_host(host)
     for praefix in _ALLE_PRAEFIXE:
         if rein.startswith(praefix):
             return rein[len(praefix) :]

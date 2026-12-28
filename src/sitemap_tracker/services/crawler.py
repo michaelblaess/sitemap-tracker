@@ -10,14 +10,16 @@ from collections.abc import Callable
 from datetime import datetime
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlparse, urlunparse
 
-import httpx
 from bs4 import BeautifulSoup
 from playwright.async_api import Browser, Page, Playwright, ProxySettings, async_playwright
 
 from ..i18n import t
 from ..models.crawl_result import CrawlResult, CrawlStats, PageStatus, friendly_error_message
+from ..models.http_client import MAX_SEITE_BYTES, AntwortZuGrossError, ZielNichtErlaubtError, erstelle_client, hole
 from ..models.robots import RobotsChecker
-from ..models.url_utils import ohne_umgebungspraefix, umgebung_von
+from ..models.text_safety import als_markup, tm
+from ..models.url_utils import ist_web_url, ohne_umgebungspraefix, umgebung_von
+from .browser_start import browser_optionen
 from .page_analysis import detect_tech, extract_http_details, extract_seo
 from .rate_limit import RateLimiter
 
@@ -63,6 +65,13 @@ SKIP_EXTENSIONS = {
     ".apk",
     ".msi",
 }
+
+# Schutz vor Websites, die endlos neue Adressen erzeugen (z.B. Kalender).
+MAX_URLS = 200_000
+
+# Gesamtfrist je Abruf als Vielfaches des Timeouts. Der Timeout selbst gilt nur
+# zwischen zwei Datenpaketen, ein tropfender Server hielte den Platz sonst ewig.
+_FRIST_FAKTOR = 4
 
 
 class Crawler:
@@ -117,6 +126,7 @@ class Crawler:
         self._robots = RobotsChecker()
         self._stats = CrawlStats()
         self._cancelled = False
+        self._limit_erreicht = False
         # 0 = kein Limit. Gedrosselt wird jeder Abruf, auch Wiederholungsversuche.
         self.rate_per_minute = rate_per_minute
         self._limiter = RateLimiter(rate_per_minute)
@@ -242,6 +252,9 @@ class Crawler:
             if self._playwright:
                 await self._playwright.stop()
 
+        if self._limit_erreicht:
+            log(tm("crawler.url_limit", count=MAX_URLS))
+
         self._stats.end_time = datetime.now()
         duration = self._stats.duration_seconds
         if duration > 0:
@@ -265,8 +278,7 @@ class Crawler:
         """
         accepted = 0
         for url in urls:
-            parsed = urlparse(url)
-            if parsed.netloc.lower() != self._allowed_domain:
+            if not ist_web_url(url) or not self._is_internal(url):
                 continue
             self._seed_urls.append(url)
             accepted += 1
@@ -393,7 +405,7 @@ class Crawler:
             result.error_message = "robots.txt disallowed"
             self._stats.total_skipped += 1
             on_result(result)
-            log(t("crawler.skip_robots", url=url))
+            log(tm("crawler.skip_robots", url=url))
             return
 
         async with semaphore:
@@ -409,10 +421,11 @@ class Crawler:
             for attempt in range(self.max_retries + 1):
                 try:
                     await self._limiter.acquire()
-                    if self.render:
-                        links_with_text = await self._fetch_with_playwright(url, result)
-                    else:
-                        links_with_text = await self._fetch_with_httpx(url, result)
+                    async with asyncio.timeout(self.timeout * _FRIST_FAKTOR):
+                        if self.render:
+                            links_with_text = await self._fetch_with_playwright(url, result)
+                        else:
+                            links_with_text = await self._fetch_with_httpx(url, result)
 
                     result.load_time_ms = (time.monotonic() - start_time) * 1000
                     last_error = None
@@ -420,9 +433,11 @@ class Crawler:
 
                 except Exception as e:
                     last_error = e
+                    if isinstance(e, AntwortZuGrossError | ZielNichtErlaubtError):
+                        break  # ein neuer Versuch aendert daran nichts
                     if attempt < self.max_retries:
                         wait = 2 * (attempt + 1)
-                        log(t("crawler.retry", attempt=attempt + 1, max=self.max_retries, url=url))
+                        log(tm("crawler.retry", attempt=attempt + 1, max=self.max_retries, url=url))
                         await asyncio.sleep(wait)
 
             if last_error is not None:
@@ -432,7 +447,7 @@ class Crawler:
                 result.load_time_ms = (time.monotonic() - start_time) * 1000
                 self._stats.total_errors += 1
                 self._stats.total_crawled += 1
-                log(t("crawler.error", url=url, message=friendly_msg))
+                log(tm("crawler.error", url=url, message=friendly_msg))
                 on_result(result)
                 self._stats.queue_size = len(self._queue)
                 return
@@ -455,6 +470,8 @@ class Crawler:
             # Gefundene Links in Queue + referring_pages tracken
             new_links = 0
             for link_url, link_text in links_with_text:
+                if not ist_web_url(link_url):
+                    continue
                 normalized = self._full_normalize(link_url)
 
                 # Referring Page tracken (auch fuer noch nicht gecrawlte URLs)
@@ -467,7 +484,7 @@ class Crawler:
                     pass
                 else:
                     # Max-Depth erreicht - trotzdem zaehlen
-                    if normalized not in self._seen:
+                    if normalized not in self._seen and self._platz_frei():
                         self._seen.add(normalized)
                         max_result = CrawlResult(
                             url=normalized,
@@ -486,7 +503,7 @@ class Crawler:
 
             status_str = f"HTTP {result.http_status_code}" if result.http_status_code else "OK"
             time_str = f"{result.load_time_ms / 1000:.1f}s" if result.load_time_ms else "-"
-            log(f"  {status_str} | {time_str} | d={depth} | +{new_links} Links | {url}")
+            log(f"  {status_str} | {time_str} | d={depth} | +{new_links} Links | {als_markup(url)}")
 
             on_result(result)
             self._stats.queue_size = len(self._queue)
@@ -501,23 +518,19 @@ class Crawler:
         Returns:
             Liste von Tupeln (link_url, link_text).
         """
-        jar = httpx.Cookies()
-        for c in self.cookies:
-            jar.set(c["name"], c["value"])
-
-        async with httpx.AsyncClient(
+        async with erstelle_client(
+            self.start_url,
+            cookies=self.cookies,
             timeout=float(self.timeout),
-            follow_redirects=True,
-            verify=False,
-            cookies=jar,
-            headers={"User-Agent": self.user_agent},
-            proxy=self.proxy_url or None,
+            user_agent=self.user_agent,
+            proxy=self.proxy_url,
         ) as client:
-            response = await client.get(url)
+            antwort = await hole(client, url, MAX_SEITE_BYTES)
+        response = antwort.response
 
         result.content_type = response.headers.get("content-type", "")
         result.last_modified = response.headers.get("last-modified", "")
-        result.page_size = len(response.content)
+        result.page_size = antwort.groesse
         norm_headers = {key.lower(): value for key, value in response.headers.items()}
         result.response_headers = extract_http_details(norm_headers)
 
@@ -537,6 +550,8 @@ class Crawler:
         # Nur HTML-Seiten nach Links durchsuchen
         if "text/html" not in result.content_type.lower():
             return []
+        if not antwort.vollstaendig:
+            raise AntwortZuGrossError(MAX_SEITE_BYTES)
 
         # Links extrahieren - bei internem Redirect den Pfad der finalen URL
         # verwenden (Trailing-Slash ist entscheidend fuer urljoin bei relativen
@@ -557,7 +572,7 @@ class Crawler:
             )
         else:
             base_url = url
-        soup = BeautifulSoup(response.text, "lxml")
+        soup = BeautifulSoup(antwort.text, "lxml")
         result.has_form = bool(soup.find("form"))
         result.tech = detect_tech(soup, norm_headers)
         result.seo = extract_seo(soup)
@@ -671,7 +686,10 @@ class Crawler:
                 continue
 
             # Relative URLs aufloesen
-            absolute = urljoin(base_url, href)
+            try:
+                absolute = urljoin(base_url, href)
+            except ValueError:
+                continue  # z.B. "http://[": eine kaputte Adresse, kein Grund zum Abbruch
 
             # Fragment entfernen
             absolute, _ = urldefrag(absolute)
@@ -689,7 +707,10 @@ class Crawler:
                 wert = (roh if isinstance(roh, str) else " ".join(roh)).strip()
                 if not wert or wert.startswith(("#", "javascript:", "data:", "about:")):
                     continue
-                absolute, _ = urldefrag(urljoin(base_url, wert))
+                try:
+                    absolute, _ = urldefrag(urljoin(base_url, wert))
+                except ValueError:
+                    continue
                 if self._is_internal(absolute) or self._ist_datei_derselben_site(absolute):
                     links.append((absolute, ""))
 
@@ -704,8 +725,10 @@ class Crawler:
         Returns:
             True wenn die URL intern ist.
         """
-        parsed = urlparse(url)
-        return parsed.netloc.lower() == self._allowed_domain
+        try:
+            return urlparse(url).netloc.lower() == self._allowed_domain
+        except ValueError:
+            return False
 
     def _ist_datei_derselben_site(self, url: str) -> bool:
         """Datei auf demselben Host, auch wenn das Umgebungs-Praefix abweicht.
@@ -733,11 +756,9 @@ class Crawler:
         Returns:
             True, wenn es eine Datei auf demselben Host ist.
         """
-        if not self._ist_datei(url):
+        if not ist_web_url(url) or not self._ist_datei(url):
             return False
-        return ohne_umgebungspraefix(urlparse(url).netloc) == ohne_umgebungspraefix(
-            self._allowed_domain
-        )
+        return ohne_umgebungspraefix(urlparse(url).netloc) == ohne_umgebungspraefix(self._allowed_domain)
 
     def ist_fremde_umgebung(self, url: str) -> bool:
         """Prueft, ob die Datei auf einer ANDEREN Umgebung liegt als der Crawl.
@@ -753,8 +774,8 @@ class Crawler:
             True, wenn der Host zwar zur Site gehoert, aber ein abweichendes
             Umgebungs-Praefix traegt.
         """
-        ziel = urlparse(url).netloc.lower().split(":")[0]
-        eigen = self._allowed_domain.lower().split(":")[0]
+        ziel = urlparse(url).netloc
+        eigen = self._allowed_domain
         if ohne_umgebungspraefix(ziel) != ohne_umgebungspraefix(eigen):
             return False  # andere Site, nicht bloss eine andere Umgebung
         # "kunde.example" und "www.kunde.example" sind dasselbe Produktivsystem - nur
@@ -823,11 +844,23 @@ class Crawler:
             self._document_links.setdefault(normalized, parent)
             return False
 
+        # Die Normalisierung kann aus einer Datei eine Seite machen ("x.pdf%3Ba").
+        # Dateien duerfen auf einem verwandten Host liegen, Seiten nicht.
+        if not self._is_internal(normalized) or not self._platz_frei():
+            return False
+
         self._seen.add(normalized)
         self._queue.append((normalized, depth, parent))
         self._stats.total_discovered += 1
         self._stats.queue_size = len(self._queue)
         return True
+
+    def _platz_frei(self) -> bool:
+        """Prueft die Obergrenze der gemerkten URLs und haelt fest, wenn sie greift."""
+        if len(self._seen) < MAX_URLS:
+            return True
+        self._limit_erreicht = True
+        return False
 
     @staticmethod
     def _normalize_url(url: str) -> str:
@@ -864,9 +897,10 @@ class Crawler:
         # Query ebenfalls normalisieren
         query = unquote(parsed.query)
         query = quote(query, safe="/:@!$&'*+,;=-._~?=")
+        params = quote(unquote(parsed.params), safe="/:@!$&'*+,;=-._~")
 
         # Fragment entfernen
-        normalized = urlunparse((scheme, netloc, path, parsed.params, query, ""))
+        normalized = urlunparse((scheme, netloc, path, params, query, ""))
         return normalized
 
     async def _launch_browser(self) -> Browser:
@@ -879,12 +913,6 @@ class Crawler:
         if self._playwright is None:
             raise RuntimeError("Playwright wurde nicht gestartet")
 
-        launch_args = [
-            "--disable-gpu",
-            "--disable-dev-shm-usage",
-            "--no-sandbox",
-        ]
-
         # Playwright-Chromium liest Proxy NICHT aus den Umgebungsvariablen -
         # er muss explizit als launch-Argument uebergeben werden.
         proxy: ProxySettings | None = {"server": self.proxy_url} if self.proxy_url else None
@@ -893,16 +921,14 @@ class Crawler:
         try:
             return await self._playwright.chromium.launch(
                 channel="chrome",
-                headless=self.headless,
-                args=launch_args,
                 proxy=proxy,
+                **browser_optionen(self.headless),
             )
         except Exception:
             pass
 
         # Fallback: gebundeltes Chromium
         return await self._playwright.chromium.launch(
-            headless=self.headless,
-            args=launch_args,
             proxy=proxy,
+            **browser_optionen(self.headless),
         )

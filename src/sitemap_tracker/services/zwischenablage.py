@@ -13,13 +13,15 @@ Rueckfall die Terminal-Sequenz.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 
 # Kommandos je Plattform, in der Reihenfolge ihrer Verlaesslichkeit.
 _KOMMANDOS: dict[str, tuple[list[str], ...]] = {
-    "win32": (["clip"],),
+    # Voller Pfad: Windows sucht einen blossen Namen zuerst im Arbeitsverzeichnis.
+    "win32": ([os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "clip.exe")],),
     "darwin": (["pbcopy"],),
 }
 _LINUX_KOMMANDOS: tuple[list[str], ...] = (

@@ -32,7 +32,7 @@ uv sync --extra dev
 if ($LASTEXITCODE -ne 0) { throw "uv sync fehlgeschlagen" }
 
 Write-Host "[2/3] Nuitka build tool..."
-uv pip install nuitka
+uv pip install nuitka==4.2.2
 if ($LASTEXITCODE -ne 0) { throw "nuitka-Installation fehlgeschlagen" }
 
 Write-Host "[3/3] Playwright Chromium..."
