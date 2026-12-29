@@ -109,6 +109,7 @@ sitemap-tracker https://example.com --cookie session=abc123
 | `--render` | JavaScript mit Playwright rendern | aus |
 | `--no-headless` | Browser sichtbar (Debugging) | aus |
 | `--ignore-robots` | robots.txt ignorieren | aus |
+| `--insecure` | Zertifikate in diesem Lauf nicht prüfen (nur für Testsysteme) | aus |
 | `--user-agent` | Custom User-Agent | Chrome 131 |
 | `--cookie` | Cookie setzen (NAME=VALUE, mehrfach) | - |
 

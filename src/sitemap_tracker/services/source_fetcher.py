@@ -42,6 +42,7 @@ async def fetch_and_locate(
     user_agent: str = "",
     timeout: float = _DEFAULT_TIMEOUT,
     proxy: str = "",
+    verify_tls: bool = True,
 ) -> SourceLocation:
     """Laedt ``source_url`` per httpx und sucht im HTML nach ``target_url``.
 
@@ -56,13 +57,15 @@ async def fetch_and_locate(
             Optionaler User-Agent.
         timeout:
             HTTP-Timeout in Sekunden.
+        verify_tls:
+            Zertifikate pruefen.
 
     Returns:
         ``SourceLocation`` mit HTML, Zeile, Spalte — Zeile=0 wenn der
         Link nicht direkt im HTML steht (z.B. via JS nachgeladen).
     """
     async with erstelle_client(
-        source_url, cookies=cookies, timeout=timeout, user_agent=user_agent, proxy=proxy
+        source_url, cookies=cookies, timeout=timeout, user_agent=user_agent, proxy=proxy, verify_tls=verify_tls
     ) as client:
         antwort = await hole(client, source_url, MAX_SEITE_BYTES)
     if not antwort.vollstaendig:

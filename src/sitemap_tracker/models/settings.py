@@ -109,6 +109,8 @@ class Settings:
         # Optionaler Corporate-Proxy (Zscaler) "http://host:port" fuer httpx
         # UND den Playwright-Browser. Leer = kein expliziter Proxy.
         self.proxy_url: str = ""
+        # Zertifikate pruefen. Aus nur fuer Testsysteme mit selbst ausgestelltem Zertifikat.
+        self.verify_tls: bool = True
         # JIRA-Export-Format: "markdown" fuer Jira Cloud (Paste-Konvertierung),
         # "wiki" fuer Jira Server/Data Center (klassisches Wiki Markup).
         self.jira_format: str = "markdown"
@@ -132,6 +134,7 @@ class Settings:
             "user_agent": self.user_agent,
             "cookies": self.cookies,
             "proxy_url": self.proxy_url,
+            "verify_tls": self.verify_tls,
             "jira_format": self.jira_format,
         }
         schreibe_privat(SETTINGS_FILE, json.dumps(data, indent=2))
@@ -165,6 +168,7 @@ class Settings:
                 settings.user_agent = str(data.get("user_agent", settings.user_agent))
                 settings.cookies = str(data.get("cookies", settings.cookies))
                 settings.proxy_url = str(data.get("proxy_url", settings.proxy_url))
+                settings.verify_tls = bool(data.get("verify_tls", settings.verify_tls))
                 jira_format = str(data.get("jira_format", settings.jira_format))
                 settings.jira_format = jira_format if jira_format == "wiki" else "markdown"
             except Exception:

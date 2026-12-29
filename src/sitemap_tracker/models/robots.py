@@ -68,6 +68,7 @@ class RobotsChecker:
         base_url: str,
         cookies: list[dict[str, str]] | None = None,
         proxy: str = "",
+        verify_tls: bool = True,
     ) -> None:
         """Laedt robots.txt von der angegebenen Domain.
 
@@ -75,12 +76,15 @@ class RobotsChecker:
             base_url: Basis-URL der Website.
             cookies: Optionale Cookies.
             proxy: Optionale Proxy-URL (Corporate-Proxy/Zscaler).
+            verify_tls: Zertifikate pruefen.
         """
         parsed = urlparse(base_url)
         robots_url = urlunparse((parsed.scheme, parsed.netloc, "/robots.txt", "", "", ""))
 
         try:
-            async with erstelle_client(base_url, cookies=cookies, timeout=10.0, proxy=proxy) as client:
+            async with erstelle_client(
+                base_url, cookies=cookies, timeout=10.0, proxy=proxy, verify_tls=verify_tls
+            ) as client:
                 antwort = await hole(client, robots_url, MAX_ROBOTS_BYTES)
                 if antwort.response.status_code == 200:
                     self._parse(antwort.text)

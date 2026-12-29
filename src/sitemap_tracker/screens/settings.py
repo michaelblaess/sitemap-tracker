@@ -138,6 +138,14 @@ class SitemapSettingsScreen(BaseSettingsScreen):
                     id="set-proxy-url",
                 )
             yield Static(t("settings.proxy_hint"), classes="settings-hint")
+            with Horizontal(classes="settings-row"):
+                yield Label(t("settings.verify_tls_label"))
+                yield Checkbox(
+                    t("settings.verify_tls_checkbox"),
+                    value=bool(self._settings.get("verify_tls", True)),
+                    id="set-verify-tls",
+                )
+            yield Static(t("settings.verify_tls_hint"), classes="settings-hint")
 
         with TabPane(t("settings.tab_export"), id="settings-tab-export"), VerticalScroll():
             with Horizontal(classes="settings-row"):
@@ -168,6 +176,7 @@ class SitemapSettingsScreen(BaseSettingsScreen):
         settings["user_agent"] = self.query_one("#set-user-agent", Input).value.strip()
         settings["cookies"] = self.query_one("#set-cookies", Input).value.strip()
         settings["proxy_url"] = self.query_one("#set-proxy-url", Input).value.strip()
+        settings["verify_tls"] = self.query_one("#set-verify-tls", Checkbox).value
         jira_format = self.query_one("#set-jira-format", Select).value
         settings["jira_format"] = jira_format if jira_format == "wiki" else "markdown"
 

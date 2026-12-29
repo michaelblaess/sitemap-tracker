@@ -15,11 +15,18 @@ from playwright.async_api import Browser, Page, Playwright, ProxySettings, async
 
 from ..i18n import t
 from ..models.crawl_result import CrawlResult, CrawlStats, PageStatus, friendly_error_message
-from ..models.http_client import MAX_SEITE_BYTES, AntwortZuGrossError, ZielNichtErlaubtError, erstelle_client, hole
+from ..models.http_client import (
+    MAX_SEITE_BYTES,
+    AntwortZuGrossError,
+    ZielNichtErlaubtError,
+    erstelle_client,
+    hole,
+    ist_zertifikatsfehler,
+)
 from ..models.robots import RobotsChecker
 from ..models.text_safety import als_markup, tm
 from ..models.url_utils import ist_web_url, ohne_umgebungspraefix, umgebung_von
-from .browser_start import browser_optionen
+from .browser_start import browser_optionen, startfehler
 from .page_analysis import detect_tech, extract_http_details, extract_seo
 from .rate_limit import RateLimiter
 
@@ -94,6 +101,7 @@ class Crawler:
         user_agent: str = "",
         max_retries: int = 2,
         proxy: str = "",
+        verify_tls: bool = True,
         rate_per_minute: int = 60,
     ) -> None:
         self.start_url = self._normalize_url(start_url)
@@ -107,6 +115,7 @@ class Crawler:
         self.max_retries = max_retries
         # Optionaler Corporate-Proxy (Zscaler) fuer httpx UND Playwright.
         self.proxy_url = proxy.strip()
+        self.verify_tls = verify_tls
         self.user_agent = user_agent or (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -190,7 +199,9 @@ class Crawler:
         # robots.txt laden
         if self.respect_robots:
             log(t("crawler.loading_robots"))
-            await self._robots.load(self.start_url, cookies=self.cookies, proxy=self.proxy_url)
+            await self._robots.load(
+                self.start_url, cookies=self.cookies, proxy=self.proxy_url, verify_tls=self.verify_tls
+            )
             if self._robots.sitemaps:
                 log(t("crawler.robots_sitemaps", count=len(self._robots.sitemaps)))
             log(t("crawler.robots_loaded"))
@@ -433,7 +444,7 @@ class Crawler:
 
                 except Exception as e:
                     last_error = e
-                    if isinstance(e, AntwortZuGrossError | ZielNichtErlaubtError):
+                    if isinstance(e, AntwortZuGrossError | ZielNichtErlaubtError) or ist_zertifikatsfehler(e):
                         break  # ein neuer Versuch aendert daran nichts
                     if attempt < self.max_retries:
                         wait = 2 * (attempt + 1)
@@ -524,6 +535,7 @@ class Crawler:
             timeout=float(self.timeout),
             user_agent=self.user_agent,
             proxy=self.proxy_url,
+            verify_tls=self.verify_tls,
         ) as client:
             antwort = await hole(client, url, MAX_SEITE_BYTES)
         response = antwort.response
@@ -594,7 +606,7 @@ class Crawler:
 
         page: Page | None = None
         try:
-            page = await self._browser.new_page()
+            page = await self._browser.new_page(ignore_https_errors=not self.verify_tls)
 
             # Response-Handler fuer HTTP-Status
             response = await page.goto(url, wait_until="networkidle", timeout=self.timeout * 1000)
@@ -928,7 +940,10 @@ class Crawler:
             pass
 
         # Fallback: gebundeltes Chromium
-        return await self._playwright.chromium.launch(
-            proxy=proxy,
-            **browser_optionen(self.headless),
-        )
+        try:
+            return await self._playwright.chromium.launch(
+                proxy=proxy,
+                **browser_optionen(self.headless),
+            )
+        except Exception as e:
+            raise startfehler(e) from e

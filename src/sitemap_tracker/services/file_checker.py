@@ -159,6 +159,7 @@ class FileChecker:
         rate_per_minute: int = 60,
         user_agent: str = "",
         proxy: str = "",
+        verify_tls: bool = True,
         cookies: list[dict[str, str]] | None = None,
         basis_host: str = "",
         start_url: str = "",
@@ -173,6 +174,7 @@ class FileChecker:
         self._limiter = RateLimiter(rate_per_minute)
         self._user_agent = user_agent
         self._proxy = proxy.strip()
+        self._verify_tls = verify_tls
         self._cookies = cookies or []
         self._cancelled = False
 
@@ -208,6 +210,7 @@ class FileChecker:
             timeout=float(self._timeout),
             user_agent=self._user_agent,
             proxy=self._proxy,
+            verify_tls=self._verify_tls,
         ) as client:
 
             async def eine(url: str, fundort: str) -> None:

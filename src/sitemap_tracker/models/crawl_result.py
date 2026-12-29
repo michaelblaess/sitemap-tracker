@@ -17,7 +17,10 @@ def friendly_error_message(error: Exception) -> str:
         Verstaendliche Fehlermeldung.
     """
     from ..i18n import t
+    from .http_client import ist_zertifikatsfehler
 
+    if ist_zertifikatsfehler(error):
+        return t("error.certificate")
     if isinstance(error, TimeoutError):
         return t("error.timeout")
 

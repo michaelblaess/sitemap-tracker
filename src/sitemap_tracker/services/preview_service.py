@@ -23,7 +23,9 @@ from pathlib import Path
 
 from playwright.async_api import Browser, Page, Playwright, async_playwright
 
-from .browser_start import browser_optionen
+from ..models.crawl_result import friendly_error_message
+from ..models.http_client import ist_zertifikatsfehler
+from .browser_start import BrowserStartError, browser_optionen, startfehler
 
 # Typ fuer den optionalen Fortschritts-Callback. Bekommt einen semantischen
 # Phasen-Schluessel ("navigate", "consent", "render", "capture"), den die UI
@@ -54,6 +56,7 @@ class PreviewService:
         cache_dir: Path | None = None,
         ttl_seconds: int = _TTL_SECONDS,
         proxy: str = "",
+        verify_tls: bool = True,
     ) -> None:
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
@@ -65,6 +68,10 @@ class PreviewService:
         self._ttl = ttl_seconds
         # Optionaler Corporate-Proxy (Zscaler) fuer den Sidecar-Browser.
         self._proxy = proxy.strip()
+        # Vom Einstellungsdialog aus aenderbar, gilt ab der naechsten Aufnahme.
+        self.verify_tls = verify_tls
+        # Verstaendliche Ursache der letzten gescheiterten Aufnahme, sonst leer.
+        self.last_error = ""
 
     async def capture(self, url: str, validator: str = "", on_phase: PhaseCallback | None = None) -> bytes | None:
         """Liefert einen PNG-Screenshot der Seite (aus Cache, wenn frisch).
@@ -100,9 +107,13 @@ class PreviewService:
                 self._mem[url] = (validator, disk)
                 return disk
 
+            self.last_error = ""
             try:
                 browser = await self._ensure_browser()
-                page = await browser.new_page(viewport=_VIEWPORT, ignore_https_errors=True)  # type: ignore[arg-type]
+                page = await browser.new_page(
+                    viewport=_VIEWPORT,  # type: ignore[arg-type]
+                    ignore_https_errors=not self.verify_tls,
+                )
                 try:
                     async with asyncio.timeout(_MAX_SEKUNDEN):
                         self._emit(on_phase, "navigate")
@@ -112,7 +123,9 @@ class PreviewService:
                         data = await page.screenshot(type="png")
                 finally:
                     await page.close()
-            except Exception:
+            except Exception as e:
+                if isinstance(e, BrowserStartError) or ist_zertifikatsfehler(e):
+                    self.last_error = friendly_error_message(e)
                 return None
 
         while len(self._mem) >= _MAX_BILDER_IM_SPEICHER:
@@ -306,10 +319,16 @@ class PreviewService:
         """Startet den Sidecar-Browser beim ersten Aufruf."""
         if self._browser is None:
             self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(
-                proxy={"server": self._proxy} if self._proxy else None,
-                **browser_optionen(headless=True),
-            )
+            try:
+                self._browser = await self._playwright.chromium.launch(
+                    proxy={"server": self._proxy} if self._proxy else None,
+                    **browser_optionen(headless=True),
+                )
+            except Exception as e:
+                # Sonst startet jeder weitere Versuch einen neuen Treiberprozess.
+                await self._playwright.stop()
+                self._playwright = None
+                raise startfehler(e) from e
         return self._browser
 
     async def close(self) -> None:

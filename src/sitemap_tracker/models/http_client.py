@@ -5,16 +5,20 @@ An einer Stelle geregelt, damit kein Abruf davon abweicht:
 - Cookies gehoeren dem Host, den der Anwender eingegeben hat. Weiterleitungen und
   Adressen aus fremden Sitemaps bekommen sie nicht.
 - Eine oeffentliche Website darf keine Abrufe im lokalen Netz des Anwenders ausloesen.
+- Zertifikate werden geprueft, ausser der Anwender schaltet das ab.
 - Antworten werden nur bis zu einer Obergrenze in den Speicher geladen.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import ssl
 from dataclasses import dataclass
+from functools import lru_cache
 from http.cookiejar import Cookie
 
 import httpx
+import truststore
 
 from ..i18n import t
 
@@ -54,6 +58,37 @@ class Antwort:
 
     vollstaendig: bool
     """False, wenn die Obergrenze erreicht wurde."""
+
+
+@lru_cache(maxsize=1)
+def _pruefender_kontext() -> ssl.SSLContext:
+    """TLS-Kontext, der gegen den Zertifikatsspeicher des Betriebssystems prueft.
+
+    Dort liegen auch die Stammzertifikate von Firmenproxys, die in der mit httpx
+    gelieferten Liste fehlen.
+    """
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def ist_zertifikatsfehler(error: BaseException) -> bool:
+    """Erkennt abgelehnte Zertifikate von httpx und Chromium.
+
+    httpx uebernimmt nur den Meldungstext, und der kommt unter Windows in der Sprache
+    des Systems. Deshalb zaehlt die urspruengliche Ausnahme.
+
+    Args:
+        error:
+            Die aufgetretene Ausnahme.
+
+    Returns:
+        True bei einem abgelehnten Zertifikat.
+    """
+    aktuell: BaseException | None = error
+    while aktuell is not None:
+        if isinstance(aktuell, ssl.SSLCertVerificationError) or "net::ERR_CERT_" in str(aktuell):
+            return True
+        aktuell = aktuell.__cause__ or aktuell.__context__
+    return False
 
 
 def _host(url: str) -> str:
@@ -129,6 +164,7 @@ def erstelle_client(
     timeout: float = 30.0,
     user_agent: str = "",
     proxy: str = "",
+    verify_tls: bool = True,
 ) -> httpx.AsyncClient:
     """Erstellt den HTTP-Client fuer Abrufe rund um ``start_url``.
 
@@ -144,6 +180,8 @@ def erstelle_client(
             Optionaler User-Agent.
         proxy:
             Optionale Proxy-URL.
+        verify_tls:
+            Zertifikate pruefen.
 
     Returns:
         Der konfigurierte Client, zu verwenden mit ``async with``.
@@ -159,7 +197,7 @@ def erstelle_client(
     return httpx.AsyncClient(
         timeout=float(timeout),
         follow_redirects=True,
-        verify=False,
+        verify=_pruefender_kontext() if verify_tls else False,
         cookies=gebundene_cookies(cookies, start_url),
         headers={"User-Agent": user_agent} if user_agent else None,
         proxy=proxy.strip() or None,

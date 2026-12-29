@@ -238,6 +238,12 @@ def main() -> None:
         help=t("cli.ignore_robots_help"),
     )
     parser.add_argument(
+        "--insecure",
+        action="store_true",
+        default=False,
+        help=t("cli.insecure_help"),
+    )
+    parser.add_argument(
         "--user-agent",
         default="",
         metavar="UA",
@@ -305,6 +311,7 @@ def main() -> None:
             respect_robots=not args.ignore_robots,
             user_agent=args.user_agent,
             cookies=cookies,
+            insecure=args.insecure,
         )
         app.run()
     finally:

@@ -109,6 +109,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         respect_robots: bool = True,
         user_agent: str = "",
         cookies: list[dict[str, str]] | None = None,
+        insecure: bool = False,
     ) -> None:
         super().__init__()
 
@@ -190,6 +191,9 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         self.show_preview: bool = self._settings.show_preview
         # Optionaler Corporate-Proxy (Zscaler) fuer httpx + Playwright.
         self.proxy_url: str = self._settings.proxy_url
+        # CLI --insecure gilt nur fuer diesen Lauf und landet nie in den Settings.
+        self._insecure = insecure
+        self.verify_tls: bool = self._settings.verify_tls and not insecure
         self._preview_service: PreviewService | None = None
         # Source-View-Registry: ID -> (source_url, target_url, link_text) —
         # siehe source_link_markup / action_show_source. Der Link-Text wird
@@ -495,6 +499,8 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         mode = t("mode.playwright") if self.render_js else t("mode.httpx_short")
         self._write_log(tm("log.start_crawl", url=self.start_url))
         self._write_log(tm("log.crawl_config", mode=mode, max_depth=self.max_depth, concurrency=self.concurrency))
+        if not self.verify_tls:
+            self._write_log(t("log.tls_off"))
 
         # Vorab-Pruefung: faengt ein Proxy/Auth-Gateway/SSO die Anfragen ab?
         # Landet die Start-URL nach Redirects auf einer FREMDEN Registrable-
@@ -506,6 +512,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             user_agent=self.user_agent,
             timeout=self.timeout,
             proxy=self.proxy_url,
+            verify_tls=self.verify_tls,
         )
         if proxy is not None:
             self._write_log(tm("log.proxy_detected", host=proxy.host))
@@ -541,6 +548,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             user_agent=self.user_agent,
             max_retries=self.max_retries,
             proxy=self.proxy_url,
+            verify_tls=self.verify_tls,
             rate_per_minute=self.rate_per_minute,
         )
         self._crawler = crawler
@@ -566,7 +574,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             from .models.robots import RobotsChecker
 
             robots = RobotsChecker()
-            await robots.load(self.start_url, cookies=self.cookies, proxy=self.proxy_url)
+            await robots.load(self.start_url, cookies=self.cookies, proxy=self.proxy_url, verify_tls=self.verify_tls)
             robots_sitemaps = robots.sitemaps if robots.is_loaded else []
 
             sitemap_url = await discover_sitemap(
@@ -575,6 +583,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 cookies=self.cookies,
                 log=on_log,
                 proxy=self.proxy_url,
+                verify_tls=self.verify_tls,
             )
             if sitemap_url:
                 self._official_sitemap_urls = await load_sitemap_urls(
@@ -583,6 +592,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                     log=on_log,
                     start_url=self.start_url,
                     proxy=self.proxy_url,
+                    verify_tls=self.verify_tls,
                 )
                 self._write_log(tm("log.official_sitemap_loaded", count=len(self._official_sitemap_urls)))
         except Exception as e:
@@ -852,6 +862,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             rate_per_minute=self._settings.rate_per_minute if self._settings.rate_limit_enabled else 0,
             user_agent=self._settings.user_agent,
             proxy=self._settings.proxy_url,
+            verify_tls=self.verify_tls,
             cookies=self.cookies,
             start_url=self.start_url,
         )
@@ -1011,6 +1022,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
             "user_agent": self._settings.user_agent,
             "cookies": self._settings.cookies,
             "proxy_url": self._settings.proxy_url,
+            "verify_tls": self._settings.verify_tls,
             "jira_format": self._settings.jira_format,
         }
         self.push_screen(
@@ -1062,6 +1074,10 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         self._settings.user_agent = self.user_agent
         self._settings.cookies = cookies_raw
         self._settings.proxy_url = self.proxy_url
+        self._settings.verify_tls = bool(result.get("verify_tls", self._settings.verify_tls))
+        self.verify_tls = self._settings.verify_tls and not self._insecure
+        if self._preview_service is not None:
+            self._preview_service.verify_tls = self.verify_tls
         self._settings.language = str(result.get("language", self._settings.language))
         self._settings.jira_format = str(result.get("jira_format", self._settings.jira_format))
         self._settings.rate_limit_enabled = bool(result.get("rate_limit_enabled", self._settings.rate_limit_enabled))
@@ -1218,11 +1234,13 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
         panel = self.query_one("#preview-panel", PreviewPanel)
         panel.show_loading()
         if self._preview_service is None:
-            self._preview_service = PreviewService(proxy=self.proxy_url)
+            self._preview_service = PreviewService(proxy=self.proxy_url, verify_tls=self.verify_tls)
         # on_phase aktualisiert die Live-Phase im Panel. Der Worker laeuft im
         # Textual-Event-Loop, daher ist der direkte Widget-Zugriff sicher.
         data = await self._preview_service.capture(url, validator, on_phase=panel.set_phase)
         panel.show_preview(data)
+        if data is None and self._preview_service.last_error:
+            self._write_log(tm("log.preview_failed", error=self._preview_service.last_error))
 
     async def on_unmount(self) -> None:
         """Beendet den Vorschau-Sidecar sauber.
@@ -1371,6 +1389,7 @@ class SitemapTrackerApp(CrashGuard, ClickableLinksMixin, LogRouter, App):
                 cookies=self.cookies,
                 user_agent=self.user_agent,
                 proxy=self.proxy_url,
+                verify_tls=self.verify_tls,
             )
         except Exception as exc:
             self.notify(t("notify.source_fetch_failed", error=str(exc)), severity="error")

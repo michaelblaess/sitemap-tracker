@@ -42,6 +42,7 @@ async def discover_sitemap(
     cookies: list[dict[str, str]] | None = None,
     log: Callable[[str], None] | None = None,
     proxy: str = "",
+    verify_tls: bool = True,
 ) -> str | None:
     """Findet die Sitemap-URL fuer eine Domain automatisch.
 
@@ -56,6 +57,7 @@ async def discover_sitemap(
         cookies: Optionale Cookies.
         log: Optionale Log-Funktion.
         proxy: Optionale Proxy-URL.
+        verify_tls: Zertifikate pruefen.
 
     Returns:
         Die gefundene Sitemap-URL oder None.
@@ -68,7 +70,7 @@ async def discover_sitemap(
     parsed = urlparse(base_url)
     origin = urlunparse((parsed.scheme, parsed.netloc, "", "", "", ""))
 
-    async with erstelle_client(base_url, cookies=cookies, timeout=15.0, proxy=proxy) as client:
+    async with erstelle_client(base_url, cookies=cookies, timeout=15.0, proxy=proxy, verify_tls=verify_tls) as client:
         # Phase 1: robots.txt Sitemap-Eintraege (bereits vom Crawler geladen)
         if robots_sitemaps:
             for sitemap_url in robots_sitemaps:
@@ -97,6 +99,7 @@ async def load_sitemap_urls(
     log: Callable[[str], None] | None = None,
     start_url: str = "",
     proxy: str = "",
+    verify_tls: bool = True,
 ) -> set[str]:
     """Laedt eine Sitemap-XML und gibt alle URLs als Set zurueck.
 
@@ -108,6 +111,7 @@ async def load_sitemap_urls(
         log: Optionale Log-Funktion.
         start_url: Vom Anwender eingegebene Adresse, nur ihr Host bekommt die Cookies.
         proxy: Optionale Proxy-URL.
+        verify_tls: Zertifikate pruefen.
 
     Returns:
         Set aller URLs aus der Sitemap.
@@ -119,7 +123,9 @@ async def load_sitemap_urls(
 
     urls: set[str] = set()
 
-    async with erstelle_client(start_url, cookies=cookies if start_url else None, timeout=30.0, proxy=proxy) as client:
+    async with erstelle_client(
+        start_url, cookies=cookies if start_url else None, timeout=30.0, proxy=proxy, verify_tls=verify_tls
+    ) as client:
         await _load_sitemap_recursive(client, sitemap_url, urls, log, depth=0, geladen=set())
 
     return urls

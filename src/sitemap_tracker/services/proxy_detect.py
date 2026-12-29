@@ -63,6 +63,7 @@ async def probe_proxy(
     user_agent: str = "",
     timeout: int = 30,
     proxy: str = "",
+    verify_tls: bool = True,
 ) -> ProxyDetection | None:
     """Prueft vorab, ob die Start-URL von einem Proxy/Gateway abgefangen wird.
 
@@ -78,6 +79,8 @@ async def probe_proxy(
             Optionaler User-Agent (leer = httpx-Default).
         timeout:
             Timeout in Sekunden.
+        verify_tls:
+            Zertifikate pruefen.
 
     Returns:
         Ein ``ProxyDetection`` wenn die Start-URL auf eine fremde
@@ -91,7 +94,12 @@ async def probe_proxy(
 
     try:
         async with erstelle_client(
-            start_url, cookies=cookies, timeout=float(timeout), user_agent=user_agent, proxy=proxy
+            start_url,
+            cookies=cookies,
+            timeout=float(timeout),
+            user_agent=user_agent,
+            proxy=proxy,
+            verify_tls=verify_tls,
         ) as client:
             response = (await hole(client, start_url, MAX_SEITE_BYTES)).response
     except Exception:
