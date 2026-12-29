@@ -335,7 +335,9 @@ def _enable_faulthandler() -> None:
     import faulthandler
     from datetime import datetime
 
-    from .models.settings import SETTINGS_FILE
+    # Absolut importieren: Nuitka kompiliert diese Datei als Top-Level-Skript,
+    # ein relativer Import bricht dort den Start ab.
+    from sitemap_tracker.models.settings import SETTINGS_FILE
 
     global _fault_log
     with contextlib.suppress(Exception):

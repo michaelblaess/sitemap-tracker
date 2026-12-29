@@ -109,8 +109,20 @@ $latest = Get-ChildItem -Path $cache -Directory -Filter "chromium_headless_shell
 if (-not $latest) { throw "Kein chromium_headless_shell im Playwright-Cache gefunden" }
 Copy-Item -Recurse -Force $latest.FullName (Join-Path $browsersDir $latest.Name)
 
+# Selbsttest gegen die FERTIGE Binary: ein gruener Compile beweist nicht, dass
+# das Programm startet.
+$exe = Join-Path $distDir "sitemap-tracker.exe"
+Write-Host "Selbsttest..." -ForegroundColor Cyan
+$ErrorActionPreference = "Continue"
+$ausgabe = (& $exe --help 2>&1 | Out-String).Trim()
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($code -ne 0) { throw "Selbsttest fehlgeschlagen (Exit $code): $ausgabe" }
+if ($ausgabe -notmatch [regex]::Escape($version)) {
+    throw "Selbsttest nennt Version $version nicht: $ausgabe"
+}
+
 $elapsed = [int]((Get-Date) - $started).TotalSeconds
-$exe     = Join-Path $distDir "sitemap-tracker.exe"
 $sizeMB  = [math]::Round(((Get-ChildItem -Recurse $distDir | Measure-Object Length -Sum).Sum) / 1MB, 1)
 
 # Verteilbares ZIP - "windows" im Namen, damit install.ps1 das Asset findet
