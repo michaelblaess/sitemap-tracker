@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sitemap-tracker"
-version = "2.13.3"
+version = "2.14.0"
 description = "Sitemap Tracker - crawls websites, generates sitemap.xml, tracks dead links and SEO issues in a TUI"
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,7 +32,7 @@ dependencies = [
     "textual-fspicker>=0.4.0",
     "Pillow>=10.0",
     "textual-themes[textual]>=0.15.1",
-    "textual-widgets>=0.32.1",
+    "textual-widgets>=0.32.3",
     "textual-slider>=0.2.0",
 ]
 

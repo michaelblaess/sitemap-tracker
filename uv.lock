@@ -1160,7 +1160,7 @@ wheels = [
 
 [[package]]
 name = "sitemap-tracker"
-version = "2.13.3"
+version = "2.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1208,7 +1208,7 @@ requires-dist = [
     { name = "textual-image", extras = ["textual"], specifier = ">=0.12.0" },
     { name = "textual-slider", specifier = ">=0.2.0" },
     { name = "textual-themes", extras = ["textual"], specifier = ">=0.15.1" },
-    { name = "textual-widgets", specifier = ">=0.32.1" },
+    { name = "textual-widgets", specifier = ">=0.32.3" },
     { name = "trustme", marker = "extra == 'dev'", specifier = ">=1.2" },
     { name = "truststore", specifier = ">=0.10.0" },
 ]
@@ -1298,15 +1298,15 @@ textual = [
 
 [[package]]
 name = "textual-widgets"
-version = "0.32.2"
+version = "0.32.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich" },
     { name = "textual" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/29/df2b1c780a4e0d6a47bd6e8ee60c6c0c7327722fe5a6f3b27ae2ccdfa7d7/textual_widgets-0.32.2.tar.gz", hash = "sha256:0d81f9f7f2bcbbb7debea15cde7099a995ce42d069116419de8f6b72d84a785e", size = 119452, upload-time = "2026-10-05T17:25:07.763Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/ad/9fd10d1042ea04c0b1bb0a9a96038fa687684e8c2efb96e53e249d0cc892/textual_widgets-0.32.3.tar.gz", hash = "sha256:1b27f5f73087b3d69b6c3dc3c960b415f17f1dac593327727e0a6858715cfde9", size = 120466, upload-time = "2026-12-29T00:51:19.843Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/dc/ccd242ea638d0958cee9edd526462f5527559a170c1ea2be2ca9909ede67/textual_widgets-0.32.2-py3-none-any.whl", hash = "sha256:7d173a275fd2407b81f91dfc60f8495eaaa05086eb8b004c030d5b8bd3302093", size = 106634, upload-time = "2026-10-05T17:25:06.299Z" },
+    { url = "https://files.pythonhosted.org/packages/83/e2/3a789bbb84db1e29ed4ddcd497f1f845625e251c8d256108095d0dd60469/textual_widgets-0.32.3-py3-none-any.whl", hash = "sha256:70edd240932041030a2f106c10fa7e4592ab0a3e74cca4e9333b40a81fbd7a8d", size = 107028, upload-time = "2026-12-29T00:51:18.549Z" },
 ]
 
 [[package]]
