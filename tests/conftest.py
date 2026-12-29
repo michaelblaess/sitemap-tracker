@@ -13,6 +13,8 @@ stehen als Modul- und Klassenkonstanten fest und werden beim Import einmal aus
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,11 +24,13 @@ from sitemap_tracker.models import history as history_module
 from sitemap_tracker.models import settings as settings_module
 from sitemap_tracker.services import preview_service as preview_module
 
+# Unter Linux sucht Playwright seinen Browser unter HOME, das die Fixture umbiegt.
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache" / "ms-playwright"))
+
 
 @pytest.fixture(autouse=True)
-def _isolated_home(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> Path:
+def _isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Verlegt Verlauf, Einstellungen und Vorschau-Cache in ein Wegwerf-Verzeichnis.
 
     Bewusst ueber ``tmp_path_factory`` und NICHT unter ``tmp_path``: Letzteres
