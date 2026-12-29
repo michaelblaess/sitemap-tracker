@@ -44,3 +44,6 @@ quelle_*.html
 demo/*.gif
 demo/*.mp4
 demo/*.webm
+
+# Interne Plaene bleiben lokal
+*PLAN*.md
