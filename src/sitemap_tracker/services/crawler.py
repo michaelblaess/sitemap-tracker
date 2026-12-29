@@ -11,7 +11,7 @@ from datetime import datetime
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup
-from playwright.async_api import Browser, Page, Playwright, ProxySettings, async_playwright
+from playwright.async_api import Browser, Page, Playwright, async_playwright
 
 from ..i18n import t
 from ..models.crawl_result import CrawlResult, CrawlStats, PageStatus, friendly_error_message
@@ -26,7 +26,7 @@ from ..models.http_client import (
 from ..models.robots import RobotsChecker
 from ..models.text_safety import als_markup, tm
 from ..models.url_utils import ist_web_url, ohne_umgebungspraefix, umgebung_von
-from .browser_start import browser_optionen, startfehler
+from .browser_start import starte_browser
 from .page_analysis import detect_tech, extract_http_details, extract_seo
 from .rate_limit import RateLimiter
 
@@ -925,25 +925,4 @@ class Crawler:
         if self._playwright is None:
             raise RuntimeError("Playwright wurde nicht gestartet")
 
-        # Playwright-Chromium liest Proxy NICHT aus den Umgebungsvariablen -
-        # er muss explizit als launch-Argument uebergeben werden.
-        proxy: ProxySettings | None = {"server": self.proxy_url} if self.proxy_url else None
-
-        # System-Chrome bevorzugen
-        try:
-            return await self._playwright.chromium.launch(
-                channel="chrome",
-                proxy=proxy,
-                **browser_optionen(self.headless),
-            )
-        except Exception:
-            pass
-
-        # Fallback: gebundeltes Chromium
-        try:
-            return await self._playwright.chromium.launch(
-                proxy=proxy,
-                **browser_optionen(self.headless),
-            )
-        except Exception as e:
-            raise startfehler(e) from e
+        return await starte_browser(self._playwright, headless=self.headless, proxy=self.proxy_url)

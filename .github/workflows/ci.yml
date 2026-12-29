@@ -32,5 +32,8 @@ jobs:
       - name: Chromium (Windows)
         if: runner.os == 'Windows'
         run: uv run --extra dev playwright install chromium
+      # Eigener Schritt, damit im Log steht, ob die Sandbox lief oder gesperrt war.
+      - name: Browserstart
+        run: uv run --extra dev pytest -q -rP -k mitgeliefertes_chromium tests/test_zertifikate.py
       - name: Tests (pytest)
         run: uv run --extra dev pytest -q

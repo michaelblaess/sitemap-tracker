@@ -9,11 +9,12 @@ import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import trustme
-from playwright.async_api import async_playwright
+from playwright.async_api import Browser, async_playwright
 
 from sitemap_tracker import __main__ as programm
 from sitemap_tracker import app as app_modul
@@ -24,7 +25,7 @@ from sitemap_tracker.models.crawl_result import CrawlResult, PageStatus
 from sitemap_tracker.models.robots import RobotsChecker
 from sitemap_tracker.models.settings import Settings
 from sitemap_tracker.models.sitemap_reader import discover_sitemap, load_sitemap_urls
-from sitemap_tracker.services.browser_start import BrowserStartError, browser_optionen, startfehler
+from sitemap_tracker.services.browser_start import BrowserStartError, browser_optionen, starte_browser, startfehler
 from sitemap_tracker.services.crawler import Crawler
 from sitemap_tracker.services.file_checker import FileChecker
 from sitemap_tracker.services.preview_service import PreviewService
@@ -138,22 +139,42 @@ class TestBrowser:
         ungeprueft = await _crawl(https_server, render=True, verify_tls=False)
         assert ungeprueft.http_status_code == 200
 
-    async def test_mitgeliefertes_chromium(self, https_server: str, tmp_path: Path) -> None:
-        """Entweder laeuft Chromium mit Sandbox, oder die Meldung nennt die Ursache."""
+    async def test_vorschau(self, https_server: str, tmp_path: Path) -> None:
         await _browser_oder_skip()
         dienst = PreviewService(verify_tls=False, cache_dir=tmp_path)
         try:
             bild = await dienst.capture(https_server)
-            if bild is None:
-                assert sys.platform.startswith("linux")
-                assert dienst.last_error == t("error.browser_sandbox")
-                return
-            assert bild.startswith(b"\x89PNG")
+            assert bild is not None and bild.startswith(b"\x89PNG")
             dienst.verify_tls = True
             assert await dienst.capture(f"{https_server}/andere") is None
             assert dienst.last_error == t("error.certificate")
         finally:
             await dienst.close()
+
+    async def test_mitgeliefertes_chromium(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Ohne installiertes Chrome: Sandbox laeuft, oder die Meldung nennt die Ursache."""
+        await _browser_oder_skip()
+        async with async_playwright() as p:
+            start = p.chromium.launch
+
+            async def ohne_chrome(**optionen: Any) -> Browser:
+                if "channel" in optionen:
+                    raise RuntimeError("kein Chrome")
+                return await start(**optionen)
+
+            monkeypatch.setattr(p.chromium, "launch", ohne_chrome)
+            try:
+                browser = await starte_browser(p, headless=True)
+            except BrowserStartError as e:
+                assert sys.platform.startswith("linux")
+                assert str(e) == t("error.browser_sandbox")
+                print("Ausgang: Sandbox gesperrt, Meldung stimmt")
+                return
+            seite = await browser.new_page()
+            await seite.set_content("<title>laeuft</title>")
+            assert await seite.title() == "laeuft"
+            await browser.close()
+            print("Ausgang: Chromium laeuft mit Sandbox")
 
     def test_gesperrte_sandbox_wird_erklaert(self) -> None:
         roh = Exception("[pid=1][err] FATAL:zygote_host_impl_linux.cc] No usable sandbox! If you are running ...")

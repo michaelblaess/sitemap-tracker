@@ -25,7 +25,7 @@ from playwright.async_api import Browser, Page, Playwright, async_playwright
 
 from ..models.crawl_result import friendly_error_message
 from ..models.http_client import ist_zertifikatsfehler
-from .browser_start import BrowserStartError, browser_optionen, startfehler
+from .browser_start import BrowserStartError, starte_browser
 
 # Typ fuer den optionalen Fortschritts-Callback. Bekommt einen semantischen
 # Phasen-Schluessel ("navigate", "consent", "render", "capture"), den die UI
@@ -320,15 +320,12 @@ class PreviewService:
         if self._browser is None:
             self._playwright = await async_playwright().start()
             try:
-                self._browser = await self._playwright.chromium.launch(
-                    proxy={"server": self._proxy} if self._proxy else None,
-                    **browser_optionen(headless=True),
-                )
-            except Exception as e:
+                self._browser = await starte_browser(self._playwright, headless=True, proxy=self._proxy)
+            except Exception:
                 # Sonst startet jeder weitere Versuch einen neuen Treiberprozess.
                 await self._playwright.stop()
                 self._playwright = None
-                raise startfehler(e) from e
+                raise
         return self._browser
 
     async def close(self) -> None:
