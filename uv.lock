@@ -1284,11 +1284,11 @@ wheels = [
 
 [[package]]
 name = "textual-themes"
-version = "0.15.2"
+version = "0.15.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/63/05/fea4c85cf13b7ea028c2da0bc86768118ac0f4d487fdb4ede081c21b7b27/textual_themes-0.15.2.tar.gz", hash = "sha256:5daa5f870748ab1d6d85937c2ea4b354de28408cd7cdfd11e8e03da3cc80fe32", size = 45599, upload-time = "2026-10-05T17:25:28.421Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/24/277fdbea0427a66bcd2cef05dfea03a97cbb3d5ca23be2cf1b57ea1ef377/textual_themes-0.15.3.tar.gz", hash = "sha256:4ac630271f8f1fa7d480b84bab6848c2ce88e4b6a0ea3ec27d33f256dc8765d4", size = 46765, upload-time = "2026-12-30T02:42:14.112Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/d1/4e38b6b296f3a2389f8f63d8ec8df9142eeeeb65613ad4a286f610621f33/textual_themes-0.15.2-py3-none-any.whl", hash = "sha256:104b8333d0c113d10bdd4f1441bb95711dafbca1db8362241042b9c4071ab59b", size = 39079, upload-time = "2026-10-05T17:25:26.742Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/c0/1926ee90a54c4b5c3ae169313e2c9208ac1d782604dd2167ee51156a6d54/textual_themes-0.15.3-py3-none-any.whl", hash = "sha256:304d68a0cb14ed9cc9502e1dee6dcd81fc8ca979a6e195beb2561ba11b061d94", size = 39562, upload-time = "2026-12-30T02:42:13.066Z" },
 ]
 
 [package.optional-dependencies]
@@ -1298,15 +1298,15 @@ textual = [
 
 [[package]]
 name = "textual-widgets"
-version = "0.32.3"
+version = "0.32.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich" },
     { name = "textual" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5d/ad/9fd10d1042ea04c0b1bb0a9a96038fa687684e8c2efb96e53e249d0cc892/textual_widgets-0.32.3.tar.gz", hash = "sha256:1b27f5f73087b3d69b6c3dc3c960b415f17f1dac593327727e0a6858715cfde9", size = 120466, upload-time = "2026-12-29T00:51:19.843Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/1c/54ee4df9e38ce85327ce4db893a14a57cb74be436d1dd4b8578d67b31a11/textual_widgets-0.32.4.tar.gz", hash = "sha256:b9c2c331e8ed730f1714f531bed477cdbb249324e45993f19c79ed7dc13f9b4c", size = 126710, upload-time = "2026-12-30T02:39:19.332Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/e2/3a789bbb84db1e29ed4ddcd497f1f845625e251c8d256108095d0dd60469/textual_widgets-0.32.3-py3-none-any.whl", hash = "sha256:70edd240932041030a2f106c10fa7e4592ab0a3e74cca4e9333b40a81fbd7a8d", size = 107028, upload-time = "2026-12-29T00:51:18.549Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/45/34c8be33e2db87d4f1f7365487e7cd0bf55c68aa65173823b87a17367f1d/textual_widgets-0.32.4-py3-none-any.whl", hash = "sha256:9a2069c09fa4d4003fba62714847bcac06c6cf29115fd8a93ea97aeb1744f64f", size = 109859, upload-time = "2026-12-30T02:39:18.003Z" },
 ]
 
 [[package]]
