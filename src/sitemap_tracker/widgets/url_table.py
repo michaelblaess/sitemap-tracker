@@ -86,6 +86,10 @@ class HeaderTooltipDataTable(DataTable[Text]):
         self.tooltip = self.header_tooltips.get(value.column) if value.row == -1 else None
 
 
+# So viele Filterbegriffe bietet das Suchfeld wieder an
+_MAX_FILTER_HISTORY = 20
+
+
 class UrlTable(Static):
     """Tabelle aller entdeckten URLs mit Live-Status-Updates und Farbcodierung."""
 
@@ -131,6 +135,7 @@ class UrlTable(Static):
         self._col_keys: list = []
         self._show_only_errors: bool = False
         self._filter_text: str = ""
+        self._filter_history: list[str] = []
         self._row_counter: int = 0
         self._spinner_frame: int = 0
         self._spinner_timer: Timer | None = None
@@ -200,7 +205,9 @@ class UrlTable(Static):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Uebernimmt den Filter-Begriff in die Verlaufs-Historie (Enter)."""
         if event.input.id == "filter-bar" and event.value.strip():
-            self.query_one("#filter-search", SearchInputWithHistory).add(event.value.strip())
+            entry = event.value.strip()
+            self._filter_history = [entry, *(old for old in self._filter_history if old != entry)][:_MAX_FILTER_HISTORY]
+            self.query_one("#filter-search", SearchInputWithHistory).set_entries(self._filter_history)
 
     def _tick_spinner(self) -> None:
         """Aktualisiert den Spinner-Frame der CRAWLING-Zeilen in-place."""
